@@ -1,0 +1,14 @@
+# Local copies of the course handout and the papers listed in references/README.md
+/可视计算与交互概论 _ Final Project.html
+/references/papers/
+
+# Generated files
+/build/
+/out/
+/.vs/
+/.xmake/
+/cmake-build-*/
+__pycache__/
+*.pyc
+Thumbs.db
+.DS_Store
