@@ -46,13 +46,14 @@ struct View {
     V3 right, up, eye;
     Eigen::Matrix4f matrix;
 
-    View(const Camera& camera, Rect area) : rect(area) {
+    View(const Camera& camera, Rect area, double height=0.46, double extent=1.87, double offset=0)
+        : rect(area), center(offset,height,0) {
         const double c = std::cos(camera.yaw), s = std::sin(camera.yaw);
         const double t = std::cos(camera.pitch);
         eye = V3(s*t, std::sin(camera.pitch), c*t);
         right = V3(c, 0, -s);
         up = eye.cross(right);
-        scale = camera.zoom * std::min(area.w/2.1, (area.h-66)/1.87);
+        scale = camera.zoom * std::min(area.w/2.1, (area.h-66)/extent);
         matrix.setIdentity();
         matrix.block<1,3>(0,0) = (2*scale/area.w * right).cast<float>().transpose();
         matrix.block<1,3>(1,0) = (2*scale/area.h * up).cast<float>().transpose();
@@ -67,6 +68,13 @@ struct View {
 
     V3 displacement(const V2& delta) const {
         return (right*delta.x() - up*delta.y()) / scale;
+    }
+
+    bool occluded(const V2& mouse, double depth, const V3& sphere, double radius) const {
+        const V3 offset = sphere-center-displacement(mouse-rect.center());
+        const double along = eye.dot(offset);
+        const double d2 = radius*radius - (offset-along*eye).squaredNorm();
+        return d2 >= 0 && along + std::sqrt(d2) > depth;
     }
 
     std::optional<Hit> pick(const pd::TetMesh& mesh, const pd::Positions& q, const V2& mouse) const {

@@ -22,7 +22,8 @@ constexpr U on_accent = IM_COL32(8,39,44,255);
 constexpr U sample[] = {IM_COL32(77,224,213,255), IM_COL32(255,177,89,255)};
 constexpr U warning = IM_COL32(255,119,128,255);
 constexpr const char* names[] = {"形状恢复","体积保持","应变限制","两项叠加","自定义"};
-constexpr const char* metrics[] = {"体积比","高度比","中部宽度","恢复力"};
+constexpr const char* metrics[] = {"体积比","高度比","中部宽度","恢复力","接触力"};
+constexpr const char* scenes[] = {"压缩","拉伸","剪切","扭转","落地","压头","拖动"};
 constexpr double speeds[] = {0.25,0.5,1.0};
 
 ImDrawList* draw;
@@ -68,11 +69,15 @@ int preset(const pd::Parameters& p) {
     for (int i=0;i<4;++i) if (list[i].material == p) return i;
     return 4;
 }
-double value(const pd::Reading& reading,int metric) {
+double value(const pd::Reading& reading,int metric,pd::Scene scene) {
     switch (metric) {
         case 1: return reading.height;
         case 2: return reading.width;
-        case 3: return reading.force;
+        case 3:
+            if (scene==pd::Scene::twist) return reading.torque;
+            if (scene==pd::Scene::shear) return reading.shear;
+            return reading.force;
+        case 4: return reading.contact_force;
         default: return reading.volume;
     }
 }
@@ -91,7 +96,7 @@ void Fonts::load() {
     static ImVector<ImWchar> ranges;
     ImFontGlyphRangesBuilder builder;
     builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-    builder.AddText("·×上下两个中主义代伸位体保停元全具刚制前力加动单压参双变叠右品四回复夹定实室容宽小左差已并应度弹当形循性恢拖持播放数料旋时暂曲最材样格框步每比求滚点物状独环用由着积空立线缩置翻联自色行表视角解设请转轮运迭退部重键长限面顶项验高，");
+    builder.AddText("°·×–。一上下与两个中为主义代伸位住体作例保停元入全关具切刚初制前剪力加动升半单压参双变叠可右同后向品四回固圆地复大头夹始定实室容宽小局左差已平并应底度开弹当形径循心性恢扭拉拖持按接控提摩撤播操擦放数料施旋无时暂曲最材松标样格框步每比水求沿法深滑滚点物状独环球用由着矩离积移空立系线绕缩置翻联腾自色落行表视角解触认记请越转轮轴载运迭退速部释重键长闭限面顶项验高默鼠，");
     builder.BuildRanges(&ranges);
     ImFontConfig config;
     config.OversampleH = 1;
@@ -173,10 +178,11 @@ void Desktop::slider(int id,Rect r,const char* name,double& v,double lo,double h
     const float ly=y-std::min(29.0f,r.h-21);
     text(r.x,ly,name,subtle,15);
     text(r.x+r.w,ly,fmt(hi <= 2 ? "%.2f" : "%.0f", v),ink,17,font.digits,1);
+    const U tint = id>=6 ? accent : sample[active];
     const float pos = r.w*float((v-lo)/(hi-lo));
     fill({r.x,y-2,r.w,4},track,2);
-    if (pos>0) fill({r.x,y-2,pos,4},sample[active],2);
-    dot(r.x+pos,y,held || hover ? 7 : 5,sample[active]);
+    if (pos>0) fill({r.x,y-2,pos,4},tint,2);
+    dot(r.x+pos,y,held || hover ? 7 : 5,tint);
     dot(r.x+pos,y,2,ink);
 }
 
@@ -200,38 +206,117 @@ void Desktop::header(float width) {
     text(width-74,32,playing ? "运行中" : "已暂停",playing ? accent : sample[1],15);
 }
 
-void Desktop::tools(Rect r) {
+Rect Layout::tab(int i) const {
+    const float pitch=std::clamp((tools.w-505)/7,42.f,62.f);
+    return {tools.x+10+pitch*i,tools.y+9,pitch-4,34};
+}
+
+Rect Layout::coloring() const {
+    return {tab(7).x+6,tools.y+9,105,34};
+}
+
+void Desktop::tools(const Layout& layout) {
+    const Rect r=layout.tools;
     card(r);
-    const float x=r.x+10, y=r.y+9, end=r.x+r.w-10;
-    for (int i=0;i<2;++i) {
-        const auto mode = i == 0 ? pd::Scene::compression : pd::Scene::free_drag;
-        if (button({x+88*i,y,84,34},i == 0 ? "夹具压缩" : "自由拖动",pair.scene()==mode)) {
+    const float y=r.y+9, end=r.x+r.w-10;
+    for (int i=0;i<7;++i) {
+        const auto mode=pd::Scene(i);
+        if (button(layout.tab(i),scenes[i],pair.scene()==mode)) {
             reset(mode);
+            loads_=pair.loading();
+            if (pair.collision_scene()) { metric=4; loading_panel_=true; }
+            else if (mode==pd::Scene::stretch || mode==pd::Scene::shear || mode==pd::Scene::twist) metric=3;
+            else metric=0;
+            if (mode==pd::Scene::free_drag) loading_panel_=false;
         }
     }
-    if (option({x+190,y,114,34},"体积着色",heatmap)) heatmap = !heatmap;
+    const auto heat=layout.coloring();
+    if (option(heat,"体积着色",heatmap)) heatmap = !heatmap;
     const char* titles[]={"实体","表面线","全线框"};
     for (int i=0;i<3;++i) {
-        if (button({end-299+67*i,y,63,34},titles[i],int(edges)==i)) edges = Edges(i);
+        if (button({end-270+61*i,y,57,34},titles[i],int(edges)==i)) edges = Edges(i);
     }
-    if (button({end-89,y,89,34},"复位视角")) camera = {};
+    if (button({end-82,y,82,34},"复位视角")) camera = {};
     if (heatmap) {
-        const float l=x+319, span=end-318-l;
+        const float l=heat.x+heat.w+5, span=end-281-l;
         for (int i=0;i<96;++i) {
             const auto c = volume_color(0.65+0.7*i/95.0);
             fill({l+i*span/96,y+5,span/96+1,7},ImGui::ColorConvertFloat4ToU32({c.x(),c.y(),c.z(),1}));
         }
         text(l,y+23,"0.65",subtle,13);
-        text(l+span/2,y+23,"J = 1",ink,13,nullptr,0.5f);
+        text(l+span/2,y+23,span<100 ? "1" : "J = 1",ink,13,nullptr,0.5f);
         text(l+span,y+23,"1.35",subtle,13,nullptr,1);
     }
 }
 
-void Desktop::inspector(Rect r) {
-    card(r);
+void Desktop::loading(Rect r) {
     const float x=r.x+18, w=r.w-36, y=r.y, foot=r.y+r.h;
-    text(x,y+27,"材料参数",ink,19,font.bold);
-    text(x+w,y+27,"样品独立设置",soft,14,nullptr,1);
+    const auto scene=pair.scene();
+    const char* titles[]={"夹具压缩","单轴拉伸","水平剪切","绕 Y 轴扭转","自由落地","球形压头","自由拖动"};
+    const char* descriptions[]={
+        "固定底面，沿 Y 轴压缩顶面","固定底面，沿 Y 轴提升顶面",
+        "固定底面，沿 X 轴平移顶面","固定底面，绕中心旋转顶面",
+        "无固定点，重力加速度为 9.81","半径 0.38，沿中心线下压","底面固定，鼠标控制施力位置"};
+    text(x,y+79,titles[int(scene)],ink,19,font.bold);
+    text(x+w,y+79,"双样品同步",accent,14,nullptr,1);
+    text(x,y+113,descriptions[int(scene)],subtle,14);
+    line(x,y+137,x+w,y+137,border);
+    const float pitch=std::min(71.f,(r.h-447)/4);
+    const auto control=[&](int i,const char* name,double& v,double lo,double hi) {
+        slider(6+i,{x,y+148+pitch*i,w,pitch-3},name,v,lo,hi);
+    };
+    switch (scene) {
+        case pd::Scene::drop:
+            control(0,"初始离地高度",loads_.drop_height,0,0.6);
+            control(1,"水平初速度",loads_.horizontal_speed,-0.5,0.5);
+            control(2,"恢复系数",loads_.restitution,0,1);
+            control(3,"摩擦系数",loads_.friction,0,1);
+            break;
+        case pd::Scene::indentation:
+            control(0,"最大压入深度",loads_.indentation,0,0.25);
+            control(1,"摩擦系数",loads_.friction,0,1);
+            break;
+        case pd::Scene::compression: control(0,"压缩比例",loads_.compression,0,0.35); break;
+        case pd::Scene::stretch: control(0,"拉伸比例",loads_.stretch,0,0.35); break;
+        case pd::Scene::shear: control(0,"顶面水平位移",loads_.shear,0,0.5); break;
+        case pd::Scene::twist: control(0,"旋转角度 (°)",loads_.twist_degrees,0,60); break;
+        case pd::Scene::free_drag:
+            text(x,y+172,"按住左键拖动表面，松开后回弹。",ink,14);
+            text(x,y+207,"关闭联动可单独操作一个样品。",subtle,14);
+            return;
+    }
+    if (pair.collision_scene()) {
+        if (scene==pd::Scene::indentation && r.h>695) {
+            const float top=y+2*pitch+177;
+            text(x,top,"下压与保持",ink,15);
+            text(x+w,top,"0.0 – 0.8 s",subtle,16,font.digits,1);
+            text(x,top+35,"撤回与恢复",ink,15);
+            text(x+w,top+35,"0.8 – 1.8 s",subtle,16,font.digits,1);
+        }
+        if (option({x,foot-282,w,31},"标记接触点",markers_)) markers_=!markers_;
+        text(x,foot-231,"圆点越大，局部法向力越大",subtle,14);
+    } else {
+        const float start=y+pitch+181;
+        const char* phases[]={"平滑加载","保持位移","释放回弹"};
+        const char* periods[]={"0.0 – 0.4 s","0.4 – 0.8 s","0.8 – 1.8 s"};
+        for (int i=0;i<3;++i) {
+            const float cy=start+i*40;
+            dot(x+5,cy,3,accent);
+            text(x+19,cy,phases[i],subtle,15);
+            text(x+w,cy,periods[i],ink,16,font.digits,1);
+        }
+    }
+    const bool pending=loads_!=pair.loading();
+    if (button({x,foot-210,78,37},"全部默认")) loads_={};
+    if (button({x+86,foot-210,w-86,37},pending ? "应用并重置" : "已应用",pending) && pending) {
+        pair.set_loading(loads_);
+        accumulator_=smoothed_ms_=0;
+        error.clear();
+    }
+}
+
+void Desktop::material(Rect r) {
+    const float x=r.x+18, w=r.w-36, y=r.y, foot=r.y+r.h;
     for (int i=0;i<2;++i) {
         if (button({x+i*(w+8)/2,y+51,(w-8)/2,35}, i==0 ? "样品 A" : "样品 B",i==active,i)) active=i;
     }
@@ -273,6 +358,15 @@ void Desktop::inspector(Rect r) {
         fill(apply,IM_COL32(29,44,59,255),6);
         label(apply,"当前参数已应用",subtle,15);
     }
+}
+
+void Desktop::inspector(Rect r) {
+    card(r);
+    const float x=r.x+18, w=r.w-36, y=r.y, foot=r.y+r.h;
+    if (button({x,y+10,(w-8)/2,31},"材料参数",!loading_panel_)) loading_panel_=false;
+    if (button({x+(w+8)/2,y+10,(w-8)/2,31},"加载参数",loading_panel_)) loading_panel_=true;
+    if (loading_panel_) loading(r);
+    else material(r);
     line(x,foot-157,x+w,foot-157,border);
     text(x,foot-131,"每步迭代",subtle,15);
     constexpr int counts[]={3,5,10,20};
@@ -304,7 +398,7 @@ void Desktop::transport(Rect r) {
         advance();
     }
     if (button({x+120,y,60,36},"重置")) reset(pair.scene());
-    if (pair.scene()==pd::Scene::compression && option({end-230,y,76,36},"循环",loop)) loop=!loop;
+    if (pair.scene()!=pd::Scene::free_drag && option({end-230,y,76,36},"循环",loop)) loop=!loop;
     const char* titles[]={"0.25×","0.5×","1×"};
     for (int i=0;i<3;++i) {
         if (button({end-147+i*50,y,47,36},titles[i],speed_==i)) speed_=i;
@@ -314,10 +408,18 @@ void Desktop::transport(Rect r) {
 void Desktop::progress(Rect r) {
     const float x=r.x+10, end=r.x+r.w-10, cy=r.y+28;
     const auto n = pair.latest().step;
-    const bool compression = pair.scene()==pd::Scene::compression;
-    text(x+202,cy,compression ? (n<=24 ? "压缩" : n<=48 ? "保持" : "回弹") : "自由",ink,15,font.bold);
+    const auto scene=pair.scene();
+    const bool driven=scene!=pd::Scene::free_drag;
+    const char* phase=n<=24 ? scenes[int(scene)] : n<=48 ? "保持" : "回弹";
+    if (!driven) phase="自由";
+    if (scene==pd::Scene::indentation) phase=n<=24 ? "下压" : n<=48 ? "保持" : n<=72 ? "撤回" : "恢复";
+    if (scene==pd::Scene::drop) {
+        const bool contact=pair.latest().samples[0].contacts || pair.latest().samples[1].contacts;
+        phase=contact ? "接触" : "腾空";
+    }
+    text(x+202,cy,phase,ink,15,font.bold);
     const float start=x+248, span=end-338-start;
-    if (compression) {
+    if (driven) {
         fill({start,cy-2,span,4},track,2);
         const float dx=span*float(n)/pd::CompressionRig::total_steps;
         if (dx>0) fill({start,cy-2,dx,4},accent,2);
@@ -325,7 +427,7 @@ void Desktop::progress(Rect r) {
     } else {
         text(start,cy,linked ? "联动拖动" : "独立拖动",subtle,14);
     }
-    text(end-247,cy,compression ? fmt("%d / 108",int(n)) : fmt("%.2f s",double(n)/60),
+    text(end-247,cy,driven ? fmt("%d / 108",int(n)) : fmt("%.2f s",double(n)/60),
          subtle,15,font.digits,1);
 }
 
@@ -333,38 +435,43 @@ void Desktop::graph(Rect r) {
     card(r);
     const auto& points=pair.history();
     const double now=double(points.back().step);
-    const bool driven=pair.scene()==pd::Scene::compression;
+    const bool driven=pair.scene()!=pd::Scene::free_drag;
     const double span=driven ? pd::CompressionRig::total_steps : pd::Comparison::window;
     const double first=std::max(0.0,now-span);
     text(r.x+18,r.y+27,"实时曲线",ink,18,font.bold);
-    for (int i=0;i<4;++i) {
-        if (button({r.x+115+i*79,r.y+12,75,30},metrics[i],metric==i)) metric=i;
+    for (int i=0;i<(pair.collision_scene() ? 5 : 4);++i) {
+        const char* title=metrics[i];
+        if (i==1 && pair.scene()==pd::Scene::drop) title="顶面 Y";
+        if (i==3 && pair.scene()==pd::Scene::shear) title="剪切力";
+        if (i==3 && pair.scene()==pd::Scene::twist) title="扭矩";
+        if (button({r.x+115+i*79,r.y+12,75,30},title,metric==i)) metric=i;
     }
     const Rect plot{r.x+63,r.y+60,r.w-92,r.h-89};
     const bool inspect=plot.contains(input_->mouse);
     const int cursor=inspect ? std::clamp(int(std::round((input_->mouse.x()-plot.x)*span/plot.w)),
                                           0,int(points.size())-1) : int(points.size())-1;
     for (int i=0;i<2;++i) {
-        const auto val=value(points[cursor].samples[i],metric);
+        const auto val=value(points[cursor].samples[i],metric,pair.scene());
         const float px=r.x+r.w-230+i*115;
         dot(px,r.y+27,4,sample[i]);
-        text(px+12,r.y+27,fmt(metric==3 ? "%c   %.2f" : "%c   %.3f",'A'+i,val),sample[i],17,font.digits);
+        text(px+12,r.y+27,fmt(metric>=3 ? "%c   %.2f" : "%c   %.3f",'A'+i,val),sample[i],17,font.digits);
     }
-    double low=metric==0 ? 0.6 : metric==1 ? 0.6 : metric==2 ? 0.8 : -40;
-    double high=metric==0 ? 1.2 : metric==1 ? 1.4 : metric==2 ? 1.2 : 60;
+    double low=metric<2 ? 0.6 : metric==2 ? 0.8 : -2;
+    double high=metric==0 ? 1.2 : metric==1 ? 1.4 : metric==2 ? 1.2 : 2;
+    if (metric==4) { low=0; high=4; }
     for (auto& p:points) for (auto& s:p.samples) {
-        const double v=value(s,metric);
-        const double unit=metric==3 ? 10.0 : 0.1;
+        const double v=value(s,metric,pair.scene());
+        const double unit=metric==3 ? 2.0 : metric==4 ? 4.0 : 0.1;
         if (v<low) low=std::floor(v/unit)*unit;
         if (v>high) high=std::ceil(v/unit)*unit;
     }
     const auto px=[&](double n) {return plot.x+plot.w*float((n-first)/span);};
     const auto py=[&](double v) {return plot.y+plot.h*float((high-v)/(high-low));};
-    if (driven) fill({px(24),plot.y,px(48)-px(24),plot.h},IM_COL32(152,180,209,15));
+    if (driven && pair.scene()!=pd::Scene::drop) fill({px(24),plot.y,px(48)-px(24),plot.h},IM_COL32(152,180,209,15));
     for (int i=0;i<=4;++i) {
         const double v=low+(high-low)*i/4;
         line(plot.x,py(v),plot.x+plot.w,py(v),border);
-        text(plot.x-10,py(v),fmt(metric==3 ? "%.0f" : "%.2f",v),soft,13,font.digits,1);
+        text(plot.x-10,py(v),fmt(metric==4 ? "%.0f" : metric==3 ? "%.1f" : "%.2f",v),soft,13,font.digits,1);
     }
     for (int i=0;i<=6;++i) {
         const double n=first+span*i/6;
@@ -373,7 +480,7 @@ void Desktop::graph(Rect r) {
     for (int i=0;i<2;++i) {
         ImVec2 last{};
         for (const auto& p : points) {
-            ImVec2 cur{px(double(p.step)),py(value(p.samples[i],metric))};
+            ImVec2 cur{px(double(p.step)),py(value(p.samples[i],metric,pair.scene()))};
             if (&p!=&points.front()) draw->AddLine(last,cur,sample[i],2.3f);
             last=cur;
         }
@@ -383,11 +490,37 @@ void Desktop::graph(Rect r) {
         const auto& point=points[cursor];
         const float marker=px(double(point.step));
         line(marker,plot.y,marker,plot.y+plot.h,soft);
-        for (int i=0;i<2;++i) dot(marker,py(value(point.samples[i],metric)),5,sample[i]);
+        for (int i=0;i<2;++i) dot(marker,py(value(point.samples[i],metric,pair.scene())),5,sample[i]);
         const float tx=std::clamp(marker-28,plot.x,plot.x+plot.w-56);
         fill({tx,plot.y-11,56,21},track,4);
         label({tx,plot.y-11,56,21},fmt("%.2fs",point.step/60.0),ink,13);
     }
+}
+
+View Desktop::view(Rect r) const {
+    switch (pair.scene()) {
+        case pd::Scene::indentation: return View(camera,r,0.83,2.45);
+        case pd::Scene::drop: {
+            // Follow large horizontal drift with a shared offset, so sliding
+            // remains directly comparable in the two viewports.
+            const double x=0.5*(pair.solver(0).state().positions.col(0).mean()+
+                                pair.solver(1).state().positions.col(0).mean());
+            return View(camera,r,0.72,2.38+std::max(0.,pair.loading().drop_height-0.36),
+                        x-std::clamp(x,-0.25,0.25));
+        }
+        case pd::Scene::stretch: return View(camera,r,0.57,2.12);
+        case pd::Scene::shear: return View(camera,r,0.5,2.04,0.15);
+        default: return View(camera,r);
+    }
+}
+
+std::optional<Hit> Desktop::pick(const View& v,int i) const {
+    auto hit=v.pick(pair.mesh(),pair.solver(i).state().positions,input_->mouse);
+    if (hit && pair.scene()==pd::Scene::indentation) {
+        const auto tip=pair.obstacle(int(pair.latest().step));
+        if (v.occluded(input_->mouse,hit->depth,tip.origin,tip.radius)) return {};
+    }
+    return hit;
 }
 
 void Desktop::draw_sample(Renderer& renderer,const View& view,int i) {
@@ -395,7 +528,7 @@ void Desktop::draw_sample(Renderer& renderer,const View& view,int i) {
     const float x=r.x+16, y=r.y+15, right=r.x+r.w-16;
     const auto& read=pair.latest().samples[i];
     const auto hit=!turning_ && !pair.grab() ?
-        view.pick(pair.mesh(),pair.solver(i).state().positions,input_->mouse) : std::optional<Hit>{};
+        pick(view,i) : std::optional<Hit>{};
     renderer.scene(pair,i,view,edges,heatmap,hit ? hit->face : -1);
     draw->PushClipRect({r.x,r.y},{r.x+r.w,r.y+r.h},true);
     fill({x,y,27,27},sample[i],6);
@@ -411,6 +544,28 @@ void Desktop::draw_sample(Renderer& renderer,const View& view,int i) {
         draw->AddCircle(m,6,ink,16,1.5f);
     } else {
         text(right,y+13,fmt("最小 J   %.3f",read.min_j),subtle,15,nullptr,1);
+    }
+    if (pair.collision_scene()) {
+        if (markers_) {
+            const auto& q=pair.solver(i).state().positions;
+            for (const auto& p : pair.contact(i).points) {
+                const ImVec2 pos=xy(view.project(q.row(p.vertex).transpose()));
+                const float radius=2.f+2.2f*std::sqrt(float(std::min(p.reaction,4.0)));
+                dot(pos.x,pos.y,radius+3,IM_COL32(255,97,81,70));
+                dot(pos.x,pos.y,radius+1,IM_COL32(74,27,42,225));
+                dot(pos.x,pos.y,radius,IM_COL32(255,99,92,255));
+                dot(pos.x,pos.y,1.2f,IM_COL32(255,246,205,255));
+            }
+        }
+        if (r.w>=480 || (!hit && !read.inverted && !read.fallbacks)) {
+            const auto description=fmt(r.w<480 ? "%d 点  F %.2f" : "%d 点    法向力  %.2f",
+                                       read.contacts,read.contact_force);
+            const float cx=r.x+0.525f*r.w;
+            const float width=r.w<480 ? 108.f : 164.f;
+            fill({cx-width/2,y+1,width,26},IM_COL32(35,48,66,230),6);
+            dot(cx-width/2+11,y+14,3,read.contacts ? warning : soft);
+            text(cx+6,y+13,description,ink,14,nullptr,0.5f);
+        }
     }
     if (const auto& g=pair.grab(); g && (g->linked || g->sample==i)) {
         auto at=xy(view.project(pair.point(i,g->face,g->weights)));
@@ -433,7 +588,7 @@ void Desktop::draw_sample(Renderer& renderer,const View& view,int i) {
     fill({r.x,cy-22,r.w,45},IM_COL32(16,25,39,236));
     line(r.x,cy-22,r.x+r.w,cy-22,border);
     const double values[]={read.volume, read.height, read.width};
-    const char* labels[]={"体积比","高度比","宽度比"};
+    const char* labels[]={"体积比",pair.scene()==pd::Scene::drop ? "顶面 Y" : "高度比","宽度比"};
     for (int k=0;k<3;++k) {
         const float l=r.x+r.w/3*k;
         if (k>0) line(l,cy-9,l,cy+9,border);
@@ -460,7 +615,7 @@ void Desktop::interact(const Layout& layout) {
         if (in.orbit && !pair.grab()) turning_=true;
         if (!pair.grab()) camera.scroll(in.wheel);
         if (in.click && !turning_ && in.mouse.y()>r.y+43) {
-            const auto hit=View(camera,r).pick(pair.mesh(),pair.solver(i).state().positions,in.mouse);
+            const auto hit=pick(view(r),i);
             if (hit && pair.pick(i,hit->face,hit->weights,linked)) {
                 active=i;
                 anchor_=in.mouse;
@@ -472,7 +627,7 @@ void Desktop::interact(const Layout& layout) {
     }
     if (turning_ && !in.orbit) camera.rotate(in.mouse-last_);
     if (const auto& g=pair.grab()) {
-        pair.move(View(camera,layout.scenes[g->sample]).displacement(in.mouse-anchor_));
+        pair.move(view(layout.scenes[g->sample]).displacement(in.mouse-anchor_));
     }
     last_=in.mouse;
 }
@@ -487,7 +642,7 @@ void Desktop::frame(Renderer& renderer,const Fonts& fonts,const Input& input,dou
     fps_=ImGui::GetIO().Framerate;
     try {
         interact(layout);
-        tools(layout.tools);
+        tools(layout);
         inspector(layout.panel);
         transport(layout.transport);
         const double h=pair.solver(0).parameters().time_step;
@@ -508,7 +663,7 @@ void Desktop::frame(Renderer& renderer,const Fonts& fonts,const Input& input,dou
     }
     header(display.x);
     progress(layout.transport);
-    for (int i=0;i<2;++i) draw_sample(renderer,View(camera,layout.scenes[i]),i);
+    for (int i=0;i<2;++i) draw_sample(renderer,view(layout.scenes[i]),i);
     graph(layout.graph);
     if (!error.empty()) {
         const auto& a=layout.scenes[0];

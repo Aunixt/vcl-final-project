@@ -1,4 +1,5 @@
 #include "pd/solver.hpp"
+#include "contact_step.hpp"
 
 #include <Eigen/LU>
 #include <Eigen/SparseCholesky>
@@ -195,6 +196,8 @@ StepReport Solver::step(const StepInput& input) {
         q.row(s.fixed[i]) = targets.row(i);
     }
 
+    std::optional<detail::ContactStep> contact;
+    if (input.collider) contact.emplace(*input.collider,h,old,q,s.free,s.fixed);
     if (nf > 0) {
         Positions base(nf, 3), rhs(nf, 3), solution(nf, 3);
         for (Eigen::Index i = 0; i < nf; ++i) {
@@ -223,6 +226,12 @@ StepReport Solver::step(const StepInput& input) {
             response /= 1.0 / strength + a.dot(response);
             if (!response.allFinite()) throw std::runtime_error("Invalid drag response");
         }
+        const auto contact_column = [&](int i) -> Eigen::VectorXd {
+            const Eigen::VectorXd basis = Eigen::VectorXd::Unit(nf,i);
+            Eigen::VectorXd z = s.factor.solve(basis);
+            if (input.drag) z -= response * a.dot(z);
+            return z;
+        };
         const auto drag_energy = [&]() {
             if (!input.drag) return 0.0;
             const auto& d = *input.drag;
@@ -270,6 +279,7 @@ StepReport Solver::step(const StepInput& input) {
                 const Eigen::RowVector3d gap = goal - a.transpose() * solution;
                 solution.noalias() += response * gap;
             }
+            if (contact) contact->solve(solution,contact_column,report.contact);
             report.global_ms += elapsed_ms(global_start);
             if (s.factor.info() != Eigen::Success || !solution.allFinite()) {
                 throw std::runtime_error("Global solve failed");
@@ -279,6 +289,7 @@ StepReport Solver::step(const StepInput& input) {
                 imbalance.noalias() += strength * a * (a.transpose() * solution - goal);
                 rhs.noalias() += strength * a * goal;
             }
+            if (contact) contact->subtract_reaction(imbalance);
             const double residual = imbalance.norm() / std::max(1.0, rhs.norm());
             double squared_change = 0;
             for (Eigen::Index i = 0; i < nf; ++i) {
@@ -309,6 +320,7 @@ StepReport Solver::step(const StepInput& input) {
     }
 
     Positions velocities = (q - old) / h;
+    if (contact) contact->finish(q,old,y,s.mass,velocities,report.contact);
     if (!velocities.allFinite()) throw std::runtime_error("Non-finite velocity");
     measure_volumes(*mesh_, q, report);
     state_ = {std::move(q), std::move(velocities), state_.step + 1};

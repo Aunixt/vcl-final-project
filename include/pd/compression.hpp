@@ -21,6 +21,8 @@ struct CompressionMetrics {
     double max_stretch;
     double volume_rms;       // RMS of J - 1, weighted by rest volume.
     double top_force;        // Upward elastic force on the original top nodes.
+    double top_shear;        // Elastic force along the x axis.
+    double top_torque;       // Elastic moment about the y axis.
 };
 
 // A unit cube with bonded end faces. Reuse one rig across all material samples.

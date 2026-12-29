@@ -30,6 +30,7 @@ public:
 
 private:
     GLuint solid_{}, floor_{}, vao_{}, vbo_{};
+    GLuint shadow_{}, shadow_fbo_{}, shadow_map_{};
     GLuint fbo_{}, color_{}, depth_{}, resolved_{}, image_{};
     int width_{}, height_{};
     double ratio_x_{}, ratio_y_{};

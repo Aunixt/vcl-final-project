@@ -23,6 +23,8 @@ struct Layout {
     Rect tools, panel, transport, graph;
     std::array<Rect,2> scenes;
     Layout(float width, float height);
+    [[nodiscard]] Rect tab(int i) const;
+    [[nodiscard]] Rect coloring() const;
 };
 
 class Desktop {
@@ -50,7 +52,13 @@ private:
 
     void interact(const Layout& layout);
     void header(float width);
-    void tools(Rect rect);
+    bool loading_panel_=false, markers_=true;
+    pd::Loading loads_{};
+    [[nodiscard]] View view(Rect r) const;
+    [[nodiscard]] std::optional<Hit> pick(const View& camera_view, int i) const;
+    void tools(const Layout& layout);
+    void loading(Rect rect);
+    void material(Rect rect);
     void inspector(Rect rect);
     void transport(Rect rect);
     void progress(Rect rect);

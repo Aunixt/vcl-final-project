@@ -2,6 +2,7 @@
 
 #include "pd/material.hpp"
 #include "pd/mesh.hpp"
+#include "pd/contact.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -29,6 +30,7 @@ struct StepInput {
     int iterations = 5;
     double tolerance = 0.0;     // Positive enables early exit on normalized free-vertex change.
     std::optional<SurfaceDrag> drag;
+    std::optional<Collider> collider;
 };
 
 struct Iteration {
@@ -40,6 +42,7 @@ struct Iteration {
 
 struct StepReport {
     std::vector<Iteration> iterations;
+    ContactReport contact;
     bool converged = false;
     Eigen::VectorXd volume_ratios;  // Signed det(F) per tetrahedron.
     double volume_ratio = 0.0;

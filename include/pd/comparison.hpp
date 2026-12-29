@@ -14,6 +14,12 @@ struct Reading {
     double min_j = 1;
     int inverted = 0;
     std::size_t fallbacks = 0;
+    double contact_force = 0;
+    int contacts = 0;
+    double penetration = 0;
+    double free_penetration = 0;
+    double shear = 0;
+    double torque = 0;
 };
 
 struct Observation {
@@ -21,7 +27,20 @@ struct Observation {
     std::array<Reading, 2> samples;
 };
 
-enum class Scene { compression, free_drag };
+enum class Scene { compression, stretch, shear, twist, drop, indentation, free_drag };
+
+struct Loading {
+    double compression = 0.25;
+    double stretch = 0.22;
+    double shear = 0.35;
+    double twist_degrees = 40;
+    double drop_height = 0.36;
+    double horizontal_speed = 0.20;
+    double restitution = 0.15;
+    double friction = 0.4;
+    double indentation = 0.20;
+    bool operator==(const Loading&) const = default;
+};
 
 struct Grab {
     int sample;
@@ -43,12 +62,17 @@ public:
     [[nodiscard]] const std::deque<Observation>& history() const { return history_; }
     [[nodiscard]] const Observation& latest() const { return history_.back(); }
     [[nodiscard]] Scene scene() const { return scene_; }
+    [[nodiscard]] bool collision_scene() const { return scene_==Scene::drop || scene_==Scene::indentation; }
+    [[nodiscard]] const Loading& loading() const { return loading_; }
+    [[nodiscard]] const ContactReport& contact(int i) const { return contacts_.at(i); }
+    [[nodiscard]] Collider obstacle(int step) const;
     [[nodiscard]] const std::optional<Grab>& grab() const { return grab_; }
     [[nodiscard]] bool finished() const;
     [[nodiscard]] double elapsed_ms() const { return elapsed_ms_; }
     [[nodiscard]] Eigen::Vector3d point(int sample, int face, const Eigen::Vector3d& weights) const;
 
     void reset(Scene scene);
+    void set_loading(const Loading& settings);
     void configure(int sample, const Parameters& parameters);
     void advance(int iterations);
     bool pick(int sample, int face, const Eigen::Vector3d& weights, bool linked);
@@ -59,10 +83,13 @@ private:
     CompressionRig rig_;
     std::array<std::unique_ptr<Solver>, 2> solvers_;
     std::array<Eigen::VectorXd, 2> volumes_;
+    std::array<ContactReport,2> contacts_;
+    Loading loading_;
     std::deque<Observation> history_;
     Scene scene_ = Scene::compression;
     std::optional<Grab> grab_;
     double elapsed_ms_ = 0;
+    StepReport drive(Solver& solver, int iterations);
 };
 
 }  // namespace pd

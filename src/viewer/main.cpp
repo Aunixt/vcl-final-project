@@ -163,6 +163,11 @@ void smoke(Application& app,const std::filesystem::path& dir) {
         frame({.mouse={x,y},.click=true,.held=true});
         frame();
     };
+    const auto select=[&](pd::Scene mode) {
+        const auto p=layout.tab(int(mode)).center();
+        click(p.x(),p.y());
+        check(pair.scene()==mode && pair.latest().step==0,"Scene selection");
+    };
     const auto save=[&](const char* name){ gl.save((dir/name).string()); };
     // Exercise presentation to the native GLFW back buffer as well as readback.
     glfwPollEvents();
@@ -197,7 +202,7 @@ void smoke(Application& app,const std::filesystem::path& dir) {
         }
         check(count>12000,"Insufficient colored surface pixels");
     }
-    click(layout.tools.x+218,layout.tools.y+25);
+    click(layout.coloring().x+17,layout.coloring().y+15);
     const auto heat=gl.pixels();
     int changed=0;
     for (int y=210; y<500; ++y) for (int x=120;x<420;++x) {
@@ -236,7 +241,7 @@ void smoke(Application& app,const std::filesystem::path& dir) {
     click(r.x+r.w*0.7,r.y+179+row-15);
     click(r.x+95,r.y+r.h-192);
     check(pair.solver(0).parameters().stiffness>100,"Stiffness slider");
-    click(layout.tools.x+124,layout.tools.y+23);
+    select(pd::Scene::free_drag);
     check(pair.scene()==pd::Scene::free_drag,"Free motion mode");
     const V2 mouse=View(ui.camera,layout.scenes[0]).project({0.13,0.67,0.5});
     frame({.mouse=mouse,.click=true,.held=true});
@@ -266,8 +271,96 @@ void smoke(Application& app,const std::filesystem::path& dir) {
     check(ui.iterations==20,"Iteration selector");
     frame({.reset=true});
     check(ui.pair.latest().step==0 && !ui.playing,"Paused reset");
+    // Restore the reference materials and five local/global iterations.
+    click(r.x+58,r.y+65);
+    click(r.x+57,r.y+112);
+    click(r.x+95,r.y+r.h-192);
+    click(r.x+94+1.5*(r.w-110)/4,r.y+r.h-130);
+    check(ui.iterations==5 && pair.solver(0).parameters()==pd::compression_samples()[0].material,
+          "Restore reference settings");
+    const auto simulate=[&](int steps) {
+        for (int i=0;i<steps;++i) ui.advance();
+        frame();
+    };
+    select(pd::Scene::stretch);
+    simulate(48);
+    check(std::abs(pair.latest().samples[0].height-1.22)<1e-10,"Stretch height");
+    save("stretch.bmp");
+    select(pd::Scene::shear);
+    simulate(48);
+    check(pair.solver(0).state().positions.col(0).maxCoeff()>=0.849,"Shear offset");
+    save("shear.bmp");
+    select(pd::Scene::twist);
+    click(r.x+r.w-70,r.y+26);
+    simulate(48);
+    check(pair.solver(1).state().positions.col(0).maxCoeff()>0.7,"Twist angle");
+    save("twist.bmp");
+    select(pd::Scene::drop);
+    check(ui.metric==4,"Contact curve selected");
+    simulate(26);
+    check(pair.latest().samples[0].contacts==25 && pair.latest().samples[0].contact_force>30,
+          "Floor reaction");
+    save("drop.bmp");
+    const auto marked=gl.pixels();
+    click(r.x+32,r.y+r.h-267);
+    const auto unmarked=gl.pixels();
+    int markers=0;
+    for (int y=315;y<525;++y) for (int x=90;x<455;++x) {
+        const int offset=4*((899-y)*1440+x);
+        if (marked[offset+2]>215 && unmarked[offset+2]<130) ++markers;
+    }
+    check(markers>200,"Toggle contact overlay");
+    click(r.x+32,r.y+r.h-267);
+    frame({.heat=true},0,1120,740);
+    save("drop-small.bmp");
+    frame();
+    const float pitch=std::min(71.f,(r.h-447)/4);
+    click(r.x+18+(r.w-36)*0.25,r.y+148+pitch-14);
+    click(r.x+r.w-75,r.y+r.h-195);
+    check(pair.latest().step==0 && std::abs(pair.loading().drop_height-0.15)<1e-8,
+          "Loading controls and reset");
+    click(r.x+48,r.y+r.h-195);
+    click(r.x+r.w-75,r.y+r.h-195);
+    check(pair.loading()==pd::Loading{},"Default loading");
+    select(pd::Scene::indentation);
+    simulate(45);
+    check(pair.contact(1).points.size()==5 && std::abs(pair.latest().samples[1].contact_force-6.9796771)<1e-4,
+          "Sphere indentation");
+    save("indentation.bmp");
+    frame({.heat=true});
+    save("indenter-solid.bmp");
+    const View lens(ui.camera,layout.scenes[0],0.83,2.45);
+    const auto center=lens.project(pair.obstacle(45).origin-0.23*lens.up);
+    check(lens.pick(pair.mesh(),pair.solver(0).state().positions,center).has_value(),
+          "Missing surface behind indenter");
+    frame({.mouse=center,.click=true,.held=true});
+    check(!pair.grab(),"Opaque indenter occludes picking");
+    frame();
+    simulate(32);
+    check(pair.contact(0).points.empty() && pair.contact(1).points.empty(),"Indenter withdrawal");
+    // Measure full timelines with input, PD solves, rendering and MSAA resolve.
+    // The final fence includes queued GPU work but not screenshot encoding.
+    frame({.play=true});
+    for (const auto mode:{pd::Scene::drop,pd::Scene::indentation}) {
+        select(mode);
+        glFinish();
+        start=std::chrono::steady_clock::now();
+        double peak=0;
+        for (int i=0;i<pd::CompressionRig::total_steps;++i) {
+            frame({},1.0/30);
+            peak=std::max(peak,pair.latest().samples[1].contact_force);
+        }
+        glFinish();
+        const double ms=std::chrono::duration<double,std::milli>(
+            std::chrono::steady_clock::now()-start).count();
+        check(pair.finished() && peak>8,"Collision scene playback or contact curve");
+        std::cout << (mode==pd::Scene::drop ? "Drop" : "Indenter") << "  "
+                  << pd::CompressionRig::total_steps << " frames, "
+                  << ms/pd::CompressionRig::total_steps << " ms/frame, peak B " << peak << '\n';
+    }
     check(glGetError()==GL_NO_ERROR,"OpenGL error during readback");
     std::cout << "PASS  604 edges, comparison, wireframe, J coloring, controls, plots, drag and resize\n"
+              << "PASS  Stretch, shear, twist, drop, indentation, load settings and contact curves\n"
               << "48 full offscreen frames with one physics step each, " << elapsed/48 << " ms/frame\n";
 }
 

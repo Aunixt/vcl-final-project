@@ -48,6 +48,13 @@ target("pd_material_tests")
     add_tests("materials")
 target_end()
 
+target("pd_contact_tests")
+    set_kind("binary")
+    add_deps("pd_scenarios")
+    add_files("tests/contact.cpp")
+    add_tests("contact")
+target_end()
+
 target("pd_interaction_tests")
     set_kind("binary")
     add_deps("pd_scenarios")

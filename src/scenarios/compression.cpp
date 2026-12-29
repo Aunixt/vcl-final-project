@@ -84,7 +84,7 @@ CompressionMetrics CompressionRig::measure(const Solver& solver, const StepRepor
     const double width = 0.5 * (mean(1,0) - mean(0,0) + mean(3,2) - mean(2,2));
 
     double min_stretch = std::numeric_limits<double>::infinity();
-    double max_stretch = 0, sum = 0, top_force = 0;
+    double max_stretch = 0, sum = 0, top_force = 0, shear = 0, torque = 0;
     int e = 0;
     // Measure the committed state independently of the last local projections.
     for (const auto& element : mesh_->elements()) {
@@ -98,13 +98,17 @@ CompressionMetrics CompressionRig::measure(const Solver& solver, const StepRepor
         const Eigen::Matrix3d stress = p.total_stiffness() * F - projected.weighted_sum(p);
         for (int i = 0; i < 4; ++i) {
             if (mesh_->vertices()(element.vertices[i],1) == 1) {
-                top_force -= element.rest.volume * element.rest.gradient.col(i).dot(stress.row(1));
+                const int id = element.vertices[i];
+                const Eigen::Vector3d f = -element.rest.volume * (stress * element.rest.gradient.col(i));
+                top_force += f.y();
+                shear += f.x();
+                torque += q(id,2)*f.x() - q(id,0)*f.z();
             }
         }
         const double error = report.volume_ratios(e++) - 1;
         sum += element.rest.volume * error * error;
     }
-    return {height, width, min_stretch, max_stretch, std::sqrt(sum / mesh_->volume()), top_force};
+    return {height, width, min_stretch, max_stretch, std::sqrt(sum / mesh_->volume()), top_force, shear, torque};
 }
 
 }  // namespace pd
