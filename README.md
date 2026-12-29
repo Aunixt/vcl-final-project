@@ -2,13 +2,15 @@
 
 可视计算与交互概论期末项目。项目独立开发，所有资料、代码和实验都放在此目录下。
 
-**当前进度**　第五阶段完成。桌面程序可同步比较两个四面体弹性体，显示表面网格、完整线框和局部体积变化。支持独立调节材料、联动拖拽、暂停单步和读取实时曲线。
+**当前进度**　第六阶段完成。两个四面体弹性体可以同步压缩、拉伸、剪切、扭转、落地、接受球形压头加载或由鼠标拖动。可独立修改材料，共用加载条件，查看局部体积变化、接触点和力的时间曲线。
 
-![桌面程序在相同夹具运动下对比形状恢复和体积保持两种材料。](docs/validation/phase5/comparison.png)
+![落地第 26 步。两种材料各有 25 个受力顶点，体积比分别为 0.666 和 0.961。](docs/validation/phase6/drop.png)
 
-**启动演示**　构建后运行 `xmake.exe run pd_viewer`。按空格暂停，J 切换体积着色，W 切换线框。左键拖动物体，右键旋转，滚轮缩放。详见[操作说明与测试截图](docs/phase5.md)。
+**启动演示**　构建后运行 `xmake.exe run pd_viewer`。推荐先选“落地”，按空格暂停，用 N 单步查看接触力的峰值。再选“压头”，用 J 查看局部体积比，W 切换线框。左键拖动，右键旋转，滚轮缩放。详见[第六阶段演示与结果](docs/phase6.md)。
 
-保持末步，体积项让中部宽度增加约 12%。只加应变项的方块外形与基线接近，顶面弹性恢复力却从 15.20 增至 33.00 个模型单位。详见[实验报告与曲线](docs/phase4.md)。
+**默认落地实验**　两个样品在第 16 步首次接触地面。B 加了体积保持项，接触力峰值提前 5 步出现。整个过程中，A 和 B 的最小单元体积比分别为 0.450 和 0.836。这里的力和位移都使用模型单位。
+
+**压缩实验**　保持末步，体积项让中部宽度增加约 12%。只加应变项的方块外形与基线接近，顶面弹性恢复力却从 15.20 增至 33.00 个模型单位。详见[实验报告与曲线](docs/phase4.md)。
 
 ## 从哪里开始
 
@@ -20,6 +22,7 @@
 | [第三阶段数值报告](docs/phase3.md) | 多单元如何验证？一次时间步要迭代几轮？两种网格各要花多少时间？ |
 | [第四阶段材料对照](docs/phase4.md) | 压缩时为何向侧面鼓起？体积保持和应变限制分别如何影响恢复力和回弹？ |
 | [第五阶段桌面演示](docs/phase5.md) | 怎样切换视图、调整材料、联动拖动和读取实时曲线？怎样复测交互？ |
+| [第六阶段碰撞与加载](docs/phase6.md) | 如何比较落地、压入和不同夹具运动？接触力、扭矩和穿透误差怎样核对？ |
 | [四篇论文及阅读位置](references/README.md) | 哪些公式来自原论文？怎样查到作者公开的全文及准确出版信息？ |
 
 ## 在 Windows 上构建和验证
@@ -32,6 +35,7 @@ xmake.exe build -y -j 3
 xmake.exe test
 xmake.exe run pd_tests
 xmake.exe run pd_material_tests
+xmake.exe run pd_contact_tests --csv "$($PWD.Path)\build\phase6.csv"
 xmake.exe run pd_experiments "$($PWD.Path)\build\phase4"
 xmake.exe run pd_gl_check
 xmake.exe run pd_viewer
@@ -39,6 +43,7 @@ xmake.exe run pd_viewer
 
 - `xmake.exe test` 运行已注册的数值测试。`pd_tests` 可直接查看目标值、残差、运动误差和耗时。要保存结果，运行 `xmake.exe run pd_tests --csv "$($PWD.Path)\build\phase3.csv"`。仓库保留一份[实测数据](docs/validation/phase3.csv)。
 - `pd_material_tests` 核对材料投影、极端输入、联合装配、恢复力与小网格回弹。`pd_experiments` 生成第四阶段的三份 CSV，绘图方法见[复现说明](docs/phase4.md)。
+- `pd_contact_tests` 核对单边接触、摩擦、回弹、拖动、加载与力矩，重放五种新增场景。输出格式见[逐步数据](docs/validation/phase6/loads.csv)。
 - `pd_gl_check` 单独检查图形驱动。它在隐藏窗口中创建 OpenGL 3.3 Core 上下文，用 ImGui 绘制矩形，读回中心和背景像素后退出。通过时打印显卡、OpenGL 版本和 `PASS`。
 - `pd_viewer` 启动三维演示。追加 `--smoke "$($PWD.Path)\build\viewer-smoke"` 可以回放交互并保存帧缓冲图像。
 - 只验证数值计算时，将第一行中的 `--viewer=y` 替换为 `--viewer=n`，随后执行构建与数值测试，跳过 `pd_gl_check` 和 `pd_viewer`。拾取和拖拽的数值测试仍可运行。
