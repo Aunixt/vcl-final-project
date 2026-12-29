@@ -100,6 +100,29 @@ void curve_history() {
     }
 }
 
+void release_rollback() {
+    pd::Comparison pair(pd::CompressionRig{2});
+    auto settings = pair.loading();
+    settings.compression = 0.12;
+    pair.set_loading(settings);
+    for (int n=0; n<pd::CompressionRig::held_until; ++n) pair.advance(5);
+    const auto before = pair.latest().step;
+    const auto positions = pair.solver(0).state().positions;
+    // The first post-hold step changes the constrained rows before Solver::step.
+    expect_error([&]{pair.advance(0);}, "invalid iteration count at release");
+    require(pair.latest().step==before && pair.solver(0).state().positions==positions,
+            "Failed release changed the timeline");
+    for (int i=0; i<2; ++i) {
+        require(pair.solver(i).fixed_vertices()==pair.rig().fixed(before),
+                "Failed release left one sample unclamped");
+    }
+    pair.advance(5);
+    for (int i=0; i<2; ++i) {
+        require(pair.solver(i).fixed_vertices()==pair.rig().fixed(before+1) &&
+                pair.solver(i).state().step==before+1, "Failed to retry clamp release");
+    }
+}
+
 void compare() {
     pd::Comparison pair;
     for (int n = 0; n < 48; ++n) pair.advance(5);
@@ -144,7 +167,8 @@ int main() {
         picking();
         compare();
         curve_history();
-        std::cout << "PASS  Spring, camera, picking, comparison, grabs and curve history\n";
+        release_rollback();
+        std::cout << "PASS  Spring, camera, picking, comparison, grabs, curve history and release rollback\n";
     } catch (const std::exception& e) {
         std::cerr << "FAIL  " << e.what() << '\n';
         return 1;

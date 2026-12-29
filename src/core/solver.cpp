@@ -130,8 +130,9 @@ struct Solver::System {
         }
         if (free.empty()) return;
 
-        // Assemble only rows that survive elimination. Repeated triplets from
-        // adjacent elements are summed when the two sparse blocks are compressed.
+        // 顶点按行存放，单元形变梯度 F = Q_e^T G_e^T。全局矩阵为
+        // H = M/h² + Σ_e V_e (k_R + k_V + k_S) G_e^T G_e，单元块按顶点编号累加。
+        // 只装配自由行，按列拆为 Hff 和 Hfc。三个坐标方向共用同一个 Hff 分解。
         std::vector<Triplet> ff, fc;
         ff.reserve(free.size() + 16 * mesh.elements().size());
         for (int id : free) ff.emplace_back(free_index[id], free_index[id], diagonal(id));
@@ -227,7 +228,8 @@ StepReport Solver::step(const StepInput& input) {
 
     StepReport report;
     const double h = s.params.time_step;
-    // A single backward-Euler prediction is shared by every local/global iteration.
+    // 隐式欧拉的惯性目标 Y = Q_n + h V_n + h²(g + M⁻¹ f_ext)。
+    // 在一次物理步内固定 Y，局部与全局迭代只更新候选位置 q 和投影目标。
     Positions y = old + h * state_.velocities;
     y.rowwise() += (h * h) * input.gravity.transpose();
     if (input.forces.rows()) y += s.diagonal.cwiseInverse().asDiagonal() * input.forces;
@@ -249,6 +251,7 @@ StepReport Solver::step(const StepInput& input) {
             const int id = s.free[i];
             base.row(i) = s.diagonal(id) * y.row(id);
         }
+        // 夹具位置 Q_c 已知。消元后的常量项为 (M Y / h²)_f - Hfc Q_c。
         if (nc > 0) base.noalias() -= s.Hfc * targets;
 
         // A point spring adds k a a^T to Hff. Use the Sherman-Morrison update
@@ -271,6 +274,7 @@ StepReport Solver::step(const StepInput& input) {
             response /= 1.0 / strength + a.dot(response);
             if (!response.allFinite()) throw std::runtime_error("Invalid drag response");
         }
+        // 接触求解需要单位节点力的位移响应。若同时拖动，响应也必须包含点弹簧。
         const auto contact_column = [&](int i) -> Eigen::VectorXd {
             const Eigen::VectorXd basis = Eigen::VectorXd::Unit(nf,i);
             Eigen::VectorXd z = s.factor.solve(basis);
@@ -287,6 +291,8 @@ StepReport Solver::step(const StepInput& input) {
         };
         std::vector<MaterialTargets> projections(elements.size());
         for (int k = 0; k < input.iterations; ++k) {
+            // 局部步：每个四面体只分解一次 F，分别求旋转、体积和主伸长目标 P。
+            // 将 V_e G_e^T (Σ_j k_j P_j)^T 累加到右端的自由行，固定行无需参与。
             const auto local_start = Clock::now();
             rhs = base;
             double local_energy = inertia(q, y, s.diagonal) + drag_energy();
@@ -318,6 +324,7 @@ StepReport Solver::step(const StepInput& input) {
             }
             report.local_ms += elapsed_ms(local_start);
 
+            // 全局步：固定投影，解 Hff Q_f = rhs。随后施加可选的拖动与单边接触。
             const auto global_start = Clock::now();
             solution = s.factor.solve(rhs);
             if (input.drag) {
@@ -364,6 +371,8 @@ StepReport Solver::step(const StepInput& input) {
         report.converged = true;  // Purely prescribed motion, no linear system.
     }
 
+    // 保护是 PD 迭代后的附加位置修正。保留修正前的最小 J 供对照，
+    // 再用修正后的 q 恢复速度。所有检查通过后一次性提交，失败时旧状态仍可用。
     measure_volumes(*mesh_,q,report);
     report.raw_min_j=report.min_j;
     if (input.guard_orientation) {

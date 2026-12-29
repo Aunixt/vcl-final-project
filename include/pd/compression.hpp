@@ -30,12 +30,20 @@ struct Gauges {
     double height, width, top_y;
 };
 
+// 上夹具的目标运动。竖向位移以初始夹距为单位，沿 X 的位移用模型单位。
+struct ClampMotion {
+    double vertical_ratio = 0;
+    double shear = 0;
+    double twist_degrees = 0;
+};
+
 // Supports both the reference cube and a normalized specimen of arbitrary topology.
 class CompressionRig {
 public:
     static constexpr int load_steps = 24;
     static constexpr int hold_steps = 24;
     static constexpr int held_until = load_steps + hold_steps;
+    static constexpr int withdrawn_at = held_until + load_steps;
     static constexpr int total_steps = held_until + 60;
     static constexpr double depth = 0.25;
 
@@ -50,8 +58,11 @@ public:
     [[nodiscard]] const std::shared_ptr<const TetMesh>& mesh() const { return mesh_; }
     [[nodiscard]] const std::vector<int>& fixed(int step) const;
     [[nodiscard]] double platen_height(int step) const;
+    [[nodiscard]] double load_fraction(int step) const;
+    // 批量实验默认压缩 25%。交互场景只替换目标运动，沿用相同的夹持与释放时序。
     [[nodiscard]] StepReport advance(Solver& solver, int iterations, double tolerance = 0,
-                                     bool guard_orientation = false) const;
+                                     bool guard_orientation = false,
+                                     ClampMotion motion = {.vertical_ratio = -depth}) const;
     [[nodiscard]] CompressionMetrics measure(const Solver& solver, const StepReport& report) const;
 
 private:

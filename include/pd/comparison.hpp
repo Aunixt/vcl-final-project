@@ -32,7 +32,7 @@ struct Observation {
 enum class Scene { compression, stretch, shear, twist, drop, indentation, free_drag };
 
 struct Loading {
-    double compression = 0.25;
+    double compression = CompressionRig::depth;
     double stretch = 0.22;
     double shear = 0.35;
     double twist_degrees = 40;
@@ -100,7 +100,7 @@ private:
     Scene scene_ = Scene::compression;
     std::optional<Grab> grab_;
     double elapsed_ms_ = 0;
-    StepReport drive(Solver& solver, int iterations);
+    [[nodiscard]] ClampMotion clamp_motion() const;
 };
 
 }  // namespace pd

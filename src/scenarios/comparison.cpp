@@ -3,7 +3,6 @@
 #include <Eigen/Geometry>
 #include <chrono>
 #include <cmath>
-#include <numbers>
 #include <stdexcept>
 #include <utility>
 
@@ -59,8 +58,8 @@ Collider Comparison::obstacle(int step) const {
     } else {
         // Smooth loading, dwell and withdrawal of the rigid indenter.
         const int n = step<=rig_.held_until ? step :
-                      std::max(0,rig_.load_steps-(step-rig_.held_until));
-        const double u = (1.0-rig_.platen_height(n))/rig_.depth;
+                      std::max(0,rig_.withdrawn_at-step);
+        const double u = rig_.load_fraction(n);
         object.shape = Collider::Shape::sphere;
         object.radius = 0.38;
         object.origin = rig_.tip();
@@ -141,39 +140,22 @@ void Comparison::move(const Eigen::Vector3d& offset) {
     if (offset.norm() > max_length) grab_->offset *= max_length / offset.norm();
 }
 
-StepReport Comparison::drive(Solver& solver, int iterations) {
-    if (scene_ == Scene::compression && loading_.compression == rig_.depth) {
-        return rig_.advance(solver,iterations,0,loading_.guard_orientation);
+ClampMotion Comparison::clamp_motion() const {
+    switch (scene_) {
+        case Scene::compression: return {.vertical_ratio = -loading_.compression};
+        case Scene::stretch:     return {.vertical_ratio = loading_.stretch};
+        case Scene::shear:       return {.shear = loading_.shear};
+        case Scene::twist:       return {.twist_degrees = loading_.twist_degrees};
+        default: throw std::logic_error("This scene has no upper clamp");
     }
-    const int n = static_cast<int>(solver.state().step)+1;
-    const auto& ids = rig_.fixed(n);
-    if (solver.fixed_vertices()!=ids) solver.prepare(solver.parameters(),ids);
-    StepInput input;
-    input.iterations = iterations;
-    input.guard_orientation = loading_.guard_orientation;
-    if (n <= rig_.held_until) {
-        const double u = (1.0-rig_.platen_height(n))/rig_.depth;
-        const Eigen::Matrix3d R = Eigen::AngleAxisd(u*loading_.twist_degrees*std::numbers::pi/180,
-                                                    Eigen::Vector3d::UnitY()).toRotationMatrix();
-        input.fixed_positions.resize(ids.size(),3);
-        for (std::size_t i=0; i<ids.size(); ++i) {
-            Eigen::Vector3d p = mesh().vertices().row(ids[i]);
-            if (rig_.top(ids[i])) {
-                if (scene_==Scene::compression) p.y() -= loading_.compression*u*rig_.separation();
-                if (scene_==Scene::stretch) p.y() += loading_.stretch*u*rig_.separation();
-                if (scene_==Scene::shear) p.x() += loading_.shear*u;
-                if (scene_==Scene::twist) p = R*p;
-            }
-            input.fixed_positions.row(i) = p.transpose();
-        }
-    }
-    return solver.step(input);
 }
 
 void Comparison::advance(int iterations) {
     if (finished()) throw std::out_of_range("End of loading trial");
     const auto start = std::chrono::steady_clock::now();
     std::array<State,2> saved{solver(0).state(), solver(1).state()};
+    // 释放上夹具的时间步会替换固定点集合。如果任一侧失败，回滚也要恢复约束。
+    const std::array<std::vector<int>,2> fixed{solver(0).fixed_vertices(), solver(1).fixed_vertices()};
     std::array<StepReport,2> reports;
     Observation observation;
     observation.step = latest().step + 1;
@@ -182,7 +164,7 @@ void Comparison::advance(int iterations) {
             auto& s = *solvers_[i];
             auto& r = reports[i];
             if (!collision_scene() && scene_!=Scene::free_drag) {
-                r = drive(s,iterations);
+                r = rig_.advance(s, iterations, 0, loading_.guard_orientation, clamp_motion());
             } else {
                 const auto& bottom = rig_.fixed(rig_.total_steps);
                 if (scene_!=Scene::drop && s.fixed_vertices() != bottom) s.prepare(s.parameters(), bottom);
@@ -209,7 +191,11 @@ void Comparison::advance(int iterations) {
         }
     } catch (...) {
         // Never publish a frame comparing two different instants.
-        for (int i = 0; i < 2; ++i) solvers_[i]->reset(std::move(saved[i]));
+        for (int i = 0; i < 2; ++i) {
+            auto& s = *solvers_[i];
+            s.reset(std::move(saved[i]));
+            if (s.fixed_vertices() != fixed[i]) s.prepare(s.parameters(), fixed[i]);
+        }
         throw;
     }
     for (int i=0; i<2; ++i) {

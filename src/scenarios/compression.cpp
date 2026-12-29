@@ -1,5 +1,6 @@
 #include "pd/compression.hpp"
 
+#include <Eigen/Geometry>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -134,8 +135,13 @@ double CompressionRig::platen_height(int step) const {
     return 1.0 - 0.5 * depth * (1.0 - std::cos(angle));
 }
 
+double CompressionRig::load_fraction(int step) const {
+    // 从参考压板高度求归一化行程，保持与已记录的方块实验完全相同的浮点运算顺序。
+    return (1.0 - platen_height(step)) / depth;
+}
+
 StepReport CompressionRig::advance(Solver& solver, int iterations, double tolerance,
-                                   bool guard_orientation) const {
+                                   bool guard_orientation, ClampMotion motion) const {
     if (&solver.mesh() != mesh_.get()) throw std::invalid_argument("Rig and solver meshes differ");
     if (solver.state().step >= total_steps) throw std::out_of_range("Compression trial finished");
     const int step = static_cast<int>(solver.state().step) + 1;
@@ -145,11 +151,20 @@ StepReport CompressionRig::advance(Solver& solver, int iterations, double tolera
     input.iterations = iterations;
     input.tolerance = tolerance;
     input.guard_orientation = guard_orientation;
+    // 目标位置始终从静止构形计算，避免把绝对位移逐帧累加。释放后只保留下夹具。
+    const double u = step <= held_until ? load_fraction(step) : 0.0;
+    const double angle = u * motion.twist_degrees * std::numbers::pi / 180;
+    const Eigen::Matrix3d rotation =
+        Eigen::AngleAxisd(angle, Eigen::Vector3d::UnitY()).toRotationMatrix();
     input.fixed_positions.resize(ids.size(), 3);
-    const double height = step <= held_until ? platen_height(step) : 0;
     for (std::size_t i = 0; i < ids.size(); ++i) {
-        input.fixed_positions.row(i) = mesh_->vertices().row(ids[i]);
-        if (i >= bottom_.size()) input.fixed_positions(i,1) -= (1-height)*separation_;
+        Eigen::Vector3d p = mesh_->vertices().row(ids[i]);
+        if (top(ids[i])) {
+            if (angle != 0.0) p = rotation * p;
+            p.y() += motion.vertical_ratio * u * separation_;
+            p.x() += motion.shear * u;
+        }
+        input.fixed_positions.row(i) = p.transpose();
     }
     return solver.step(input);
 }

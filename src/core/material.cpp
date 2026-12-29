@@ -122,6 +122,8 @@ Matrix3d project_rotation(const Matrix3d& F) {
 
 MaterialTargets project_material(const Matrix3d& F, const Parameters& p, const Matrix3d* previous) {
     p.validate();
+    // 有符号分解 F = U diag(s) V^T。旋转项令主伸长全为 1，应变项逐个截断；
+    // 体积项约束三者的乘积，需联合求解。三项独立投影，在全局右端按刚度加权。
     const Frame frame(F);
     MaterialTargets targets;
     targets.stretches = frame.s;
