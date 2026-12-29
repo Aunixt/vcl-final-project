@@ -42,7 +42,7 @@ pd_gl_check    --> GLFW + GLAD + OpenGL + Dear ImGui
 | `pd_gl_check` | `tests/graphics.cpp` | 已有图形检查。单独请求隐藏窗口，检查绘制结果，依赖图形驱动 |
 | `pd_scenarios` | `src/scenarios/` | 管理四种材料、七种场景和共享时间线。采样夹具和障碍物运动，测量形变、顶面力、扭矩和接触 |
 | `pd_material_tests` | `tests/materials.cpp` | 测试体积与应变投影、三项装配、回退和四组动态响应 |
-| `pd_viewer` | `src/viewer/` | 处理 GLFW 输入、相机、拾取、ImGui 面板和曲线。OpenGL 着色器内嵌于 `render.cpp`，支持抗锯齿、单元着色和完整线框 |
+| `pd_viewer` | `src/viewer/` | 处理 GLFW 输入、相机、拾取、ImGui 面板和曲线。OpenGL 着色器内嵌于 `render.cpp`，支持抗锯齿、单元着色和完整线框。[回放用例](../tests/viewer_smoke.cpp)通过 `--smoke` 进入同一帧循环 |
 | `pd_interaction_tests` | `tests/interaction.cpp` | 无窗口核对屏幕坐标、可见面拾取、拖拽解析解、双样品曲线记录和回滚 |
 | `pd_contact_tests` | `tests/contact.cpp` | 验证接触解析解、顶面力与扭矩、加载参数和五种新场景，导出[逐步数据](validation/phase6/loads.csv) |
 | `pd_mesh_io_tests`、`pd_obj_tests` | `tests/mesh_io.cpp`、`tests/obj_volume.cpp` | 核对体网格导入、重定向、体素化、拓扑和异常输入 |
@@ -99,7 +99,13 @@ int main() {
 
 **分解复用**　$H=M/h^2+\sum_i w_iG_i^\top G_i$。三种体材料共用同一梯度算子。改变位置、速度、外力、夹具目标、允许区间或在固定总权重下重新分配各项权重，不需要重新分解。步长、密度、材料总权重或已知点列表变化时重新装配。更换静止网格时建立新求解器。
 
-[`Comparison`](../src/scenarios/comparison.cpp) 管理两个独立求解器、夹具、拾取点和同步历史。它先保存双样品状态，两个求解与测量均成功才更新显示数据。拖动通过[弹簧秩一更新](phase5.md)复用分解。`Desktop` 管理墙钟、界面草稿和相机。批处理与桌面程序调用相同的 `CompressionRig`。
+[`Comparison`](../src/scenarios/comparison.cpp) 管理两个独立求解器、夹具、拾取点和同步历史。它先保存双样品状态，两个求解与测量均成功才更新显示数据。拖动通过[弹簧秩一更新](phase5.md)复用分解。`Desktop` 管理墙钟、界面草稿和相机。批处理与桌面程序调用相同的 `CompressionRig`。`ClampMotion` 只指定上夹具目标，夹具从静止位置计算每一步的绝对位移。上夹具释放失败时，两边同时恢复固定点和运动状态。
+
+### 桌面端代码导航
+
+- [窗口入口](../src/viewer/main.cpp)负责窗口、输入缩放和帧循环。[桌面控制器](../src/viewer/desktop.cpp)处理相机、拾取、时间累积和场景绘制。
+- [通用控件](../src/viewer/widgets.cpp)提供逻辑像素布局和绘制函数。[侧栏](../src/viewer/inspector.cpp)区分待应用草稿、已生效的材料与加载设置。
+- [时间线](../src/viewer/timeline.cpp)使用求解器步长换算秒数。[曲线定义](../src/viewer/curve.hpp)将图例和测量字段配对。当前交互模式可变，整轮试验的测量轴保持不变。
 
 ## 4. 一帧如何运行
 
@@ -121,6 +127,7 @@ int main() {
 | 材料和夹具 | 对照算例三和混合单元手算验证体积与应变投影。比较四种材料的压缩、回弹、恢复力和迭代误差 | [已验证](phase4.md) |
 | 接触与加载 | 平面与移动球面接触、穿透与速度处理、五种新场景、力矩、动态阴影和完整回放 | [已验证](phase6.md) |
 | 复杂几何体 | 文本体网格、闭合表面体素化、夹持区与截面测量、四个示例、局部翻转保护与回放 | [已验证](phase7.md) |
+| 工程回归 | 独立解压构建、七组测试、交互边界回放、七份 CSV 复核 | [已验证](phase8.md) |
 | 首个交互场景 | 两个方块由同一时间线驱动，可暂停、单步、重置、切换材料，支持拾取拖动、局部体积着色、完整线框和实时统计 | [已验证](phase5.md) |
 
 每轴 4 格的规则方块有 125 个顶点和 384 个单元。每轴 8 格时有 729 个顶点和 3072 个单元。结合[网格耗时](phase3.md)和[四组对照](phase4.md)，方块对照采用每轴 4 格、固定步长 $1/60$ 秒和默认每步 5 轮。详见[压缩演示](phase5.md)和[碰撞整帧测量](phase6.md)。

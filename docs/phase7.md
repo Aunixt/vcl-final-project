@@ -112,7 +112,7 @@ xmake.exe run pd_viewer --smoke "$($PWD.Path)\build\viewer-smoke"
 
 - 七组自动测试全部通过。新增[体网格导入](../tests/mesh_io.cpp)、[闭合表面体素化](../tests/obj_volume.cpp)、[模型切换与仿真](../tests/models.cpp)。快速测试使用缩短的场景并完整验证工字梁落地，带 `--csv` 的运行覆盖六种载荷全时程。单四面体测试另查固定点、接触面和不可行约束回滚。
 - 方块原有五种加载的 1,080 条记录与[第六阶段基准](validation/phase6/loads.csv)逐行一致。生成脚本验证体积方向、拓扑、连通性与边界封闭性。
-- [显卡回放](../src/viewer/main.cpp)在 Intel Iris Xe、OpenGL 3.3 上检查模型切换、边数、像素差异、拖动、保护开关、OBJ 分辨率及失败回滚。覆盖 1440 × 900、1120 × 740 和 [900 × 590](validation/phase7/gear-small.png)。通过回调注入文件路径，未自动操作 Windows 原生文件选择框。
+- [显卡回放](../tests/viewer_smoke.cpp)在 Intel Iris Xe、OpenGL 3.3 上检查模型切换、边数、像素差异、拖动、保护开关、OBJ 分辨率及失败回滚。覆盖 1440 × 900、1120 × 740 和 [900 × 590](validation/phase7/gear-small.png)。通过回调注入文件路径，未自动操作 Windows 原生文件选择框。
 - 将演示包解压到中文路径，临时 PATH 只保留 Windows 系统目录，独立运行同一回放成功。下表为 Release 构建和另一次解压运行的实测。每次测量包含 48 个 1440 × 900 离屏帧，每帧一个双样品物理步，计入绘制与多重采样解析，排除截图写盘。负载波动明显，耗时只代表两次本机测量。
 
 | 模型与加载 | 构建目录运行，ms / 帧 | 演示包运行，ms / 帧 |

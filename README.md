@@ -1,8 +1,8 @@
 # D5 · 用 Projective Dynamics 模拟三维弹性体
 
-可视计算与交互概论期末项目。项目独立开发，所有资料、代码和实验都放在此目录下。
+可视计算与交互概论期末项目。用四面体网格和 Projective Dynamics 比较同一载荷下两种材料的形变、恢复力和回弹。
 
-**第七阶段完成**　支持方块、波纹柱、拱桥、齿轮和工字梁，也可以导入自己的三维模型。两个样品共用几何与加载轨迹，材料各自独立。可做压缩、拉伸、剪切、扭转、落地、球形压入与鼠标拖动实验。
+**双样品实验**　支持方块、波纹柱、拱桥、齿轮和工字梁，也可以导入自己的三维模型。两个样品共用几何与加载轨迹，材料各自独立。可做压缩、拉伸、剪切、扭转、落地、球形压入与鼠标拖动实验。
 
 ![齿轮扭转 40°，通孔和轮齿随四面体网格变形，双样品同步显示扭矩。](docs/validation/phase7/gear.png)
 
@@ -26,25 +26,34 @@
 | [第五阶段桌面演示](docs/phase5.md) | 怎样切换视图、调整材料、联动拖动和读取实时曲线？怎样复测交互？ |
 | [第六阶段碰撞与加载](docs/phase6.md) | 如何比较落地、压入和不同夹具运动？接触力、扭矩和穿透误差怎样核对？ |
 | [第七阶段复杂模型](docs/phase7.md) | 如何导入外部体网格？怎样测量非规则模型？怎样发现和处理强冲击下的单元翻转？ |
+| [第八阶段工程回归](docs/phase8.md) | 怎样复查交互边界条件、回放演示并核对重构前后的数据？ |
 | [四篇论文及阅读位置](references/README.md) | 哪些公式来自原论文？怎样查到作者公开的全文及准确出版信息？ |
 
 ## 在 Windows 上构建和验证
 
 本机已验证 Xmake 3.1.1、MSYS2 UCRT64 的 GCC 15.2.0 和 Windows x86-64。使用 PowerShell，在本仓库根目录执行以下命令。其他机器需先安装 [Xmake](https://xmake.io/) 和 [MSYS2](https://www.msys2.org/) 的 UCRT64 GCC，将示例中的 UCRT64 目录改为实际路径，并确保 `g++.exe` 和 `xmake.exe` 在 PATH 中。首次配置需要联网获取缺少的依赖。
 
+### 编译并启动桌面演示
+
+运行环境需支持 OpenGL 3.3，并安装微软雅黑或黑体。首次启动默认比较形状恢复和体积保持两种材料。演示、构建和七组 C++ 测试均可单独运行。
+
 ```powershell
 xmake.exe f -p mingw -a x86_64 --mingw=D:\msys64\ucrt64 -m release --viewer=y -y
-xmake.exe build -y -j 3
-xmake.exe test
-xmake.exe run pd_tests
-xmake.exe run pd_material_tests
-xmake.exe run pd_contact_tests --csv "$($PWD.Path)\build\phase6.csv"
-xmake.exe run pd_experiments "$($PWD.Path)\build\phase4"
-xmake.exe run pd_model_tests --csv "$($PWD.Path)\build\phase7.csv"
-xmake.exe run pd_impact "$($PWD.Path)\build\beam-impact.csv"
-xmake.exe run pd_gl_check
+xmake.exe build -y -j 3 pd_viewer
 xmake.exe run pd_viewer
 ```
+
+### 验证工程
+
+完成上面的配置后，下面三条命令分别构建全部目标、运行七组无窗口测试、检查 OpenGL 绘制与读回。
+
+```powershell
+xmake.exe build -y -j 3
+xmake.exe test
+xmake.exe run pd_gl_check
+```
+
+要同时回放交互并导出、核对七份 CSV，可在配置后直接运行 `& .\tools\run_regression.ps1`。此脚本另需 PATH 中的 Python 3，数据核对只使用标准库。结果保存在 `build/regression/`，详见[回归步骤及误差标准](docs/phase8.md)。
 
 - `xmake.exe test` 运行已注册的数值测试。`pd_tests` 可直接查看目标值、残差、运动误差和耗时。要保存结果，运行 `xmake.exe run pd_tests --csv "$($PWD.Path)\build\phase3.csv"`。仓库保留一份[实测数据](docs/validation/phase3.csv)。
 - `pd_material_tests` 核对材料投影、极端输入、联合装配、恢复力与小网格回弹。`pd_experiments` 生成第四阶段的三份 CSV，绘图方法见[复现说明](docs/phase4.md)。
@@ -52,7 +61,7 @@ xmake.exe run pd_viewer
 - `pd_mesh_io_tests`、`pd_obj_tests` 和 `pd_model_tests` 检查外部网格、体素化和双样品场景。带 `--csv` 的模型测试导出[完整试验汇总](docs/validation/phase7/trials.csv)。`pd_impact` 导出[工字梁冲击对照](docs/validation/phase7/beam-impact.csv)。
 - `pd_gl_check` 单独检查图形驱动。它在隐藏窗口中创建 OpenGL 3.3 Core 上下文，用 ImGui 绘制矩形，读回中心和背景像素后退出。通过时打印显卡、OpenGL 版本和 `PASS`。
 - `pd_viewer` 启动三维演示。追加 `--smoke "$($PWD.Path)\build\viewer-smoke"` 可以回放交互并保存帧缓冲图像。
-- 只验证数值计算时，将第一行中的 `--viewer=y` 替换为 `--viewer=n`，随后执行构建与数值测试，跳过 `pd_gl_check` 和 `pd_viewer`。拾取和拖拽的数值测试仍可运行。
+- 只验证数值计算时，将配置命令中的 `--viewer=y` 替换为 `--viewer=n`，随后执行构建与数值测试，跳过 `pd_gl_check` 和 `pd_viewer`。拾取和拖拽的数值测试仍可运行。
 
 **本地演示包**　在 Release 构建后运行 `& .\tools\package_viewer.ps1`，生成 `build/D5-Viewer-Win64.zip`。保留完整目录解压即可运行。版本库保留源码、模型、打包脚本、数据和截图，生成的压缩包只存放在本机。
 
@@ -66,4 +75,4 @@ xmake.exe run pd_viewer
 
 这个方案参考了主论文图 7。预设位置的夹具可让实验重复进行，首轮验证不需要引入动态碰撞。材料参数用于比较该模型的行为，未针对真实材料做标定。
 
-论文原件在本地 `references/papers/` 中。Git 跟踪项目源码、测试、构建配置、文档与参考来源。
+[论文索引](references/README.md)列出了原文链接和阅读位置。编译与运行无需下载论文。
