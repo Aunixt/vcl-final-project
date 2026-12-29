@@ -67,6 +67,8 @@ public:
     [[nodiscard]] const Eigen::VectorXd& volumes(int i) const { return volumes_.at(i); }
     [[nodiscard]] const std::deque<Observation>& history() const { return history_; }
     [[nodiscard]] const Observation& latest() const { return history_.back(); }
+    // 拖动可松开上夹具并进入自由模式。历史曲线仍使用本轮试验开始时的测量轴。
+    [[nodiscard]] Scene trial_scene() const { return trial_scene_; }
     [[nodiscard]] Scene scene() const { return scene_; }
     [[nodiscard]] bool collision_scene() const { return scene_==Scene::drop || scene_==Scene::indentation; }
     [[nodiscard]] const Loading& loading() const { return loading_; }
@@ -94,6 +96,7 @@ private:
     std::array<ContactReport,2> contacts_;
     Loading loading_;
     std::deque<Observation> history_;
+    Scene trial_scene_ = Scene::compression;
     Scene scene_ = Scene::compression;
     std::optional<Grab> grab_;
     double elapsed_ms_ = 0;

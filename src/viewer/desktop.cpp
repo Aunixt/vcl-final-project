@@ -24,7 +24,6 @@ constexpr U on_accent = IM_COL32(8,39,44,255);
 constexpr U sample[] = {IM_COL32(77,224,213,255), IM_COL32(255,177,89,255)};
 constexpr U warning = IM_COL32(255,119,128,255);
 constexpr const char* names[] = {"形状恢复","体积保持","应变限制","两项叠加","自定义"};
-constexpr const char* metrics[] = {"体积比","高度比","中部宽度","恢复力","接触力"};
 constexpr const char* models[] = {"方块","波纹柱","拱桥","齿轮","工字梁","外部模型"};
 constexpr const char* scenes[] = {"压缩","拉伸","剪切","扭转","落地","压头","拖动"};
 constexpr double speeds[] = {0.25,0.5,1.0};
@@ -72,19 +71,6 @@ int preset(const pd::Parameters& p) {
     for (int i=0;i<4;++i) if (list[i].material == p) return i;
     return 4;
 }
-double value(const pd::Reading& reading,int metric,pd::Scene scene) {
-    switch (metric) {
-        case 1: return reading.height;
-        case 2: return reading.width;
-        case 3:
-            if (scene==pd::Scene::twist) return reading.torque;
-            if (scene==pd::Scene::shear) return reading.shear;
-            return reading.force;
-        case 4: return reading.contact_force;
-        default: return reading.volume;
-    }
-}
-
 }  // namespace
 
 void Fonts::load() {
@@ -133,7 +119,8 @@ void Desktop::reset(pd::Scene scene) {
 }
 
 void Desktop::toggle() {
-    if (pair.finished()) reset(pair.scene());
+    // 在循环末帧按暂停时保留完整曲线，下一次播放才从头开始。
+    if (!playing && pair.finished()) reset(pair.scene());
     playing = !playing;
     accumulator_ = 0;
 }
@@ -331,9 +318,9 @@ void Desktop::tools(const Layout& layout) {
         if (button(layout.tab(i),scenes[i],pair.scene()==mode)) {
             reset(mode);
             loads_=pair.loading();
-            if (pair.collision_scene()) { metric=4; active_panel_=Panel::loading; }
-            else if (mode==pd::Scene::stretch || mode==pd::Scene::shear || mode==pd::Scene::twist) metric=3;
-            else metric=0;
+            if (pair.collision_scene()) { metric=Metric::contact; active_panel_=Panel::loading; }
+            else if (mode==pd::Scene::stretch || mode==pd::Scene::shear || mode==pd::Scene::twist) metric=Metric::elastic;
+            else metric=Metric::volume;
             if (mode==pd::Scene::free_drag) active_panel_=Panel::material;
         }
     }
@@ -551,28 +538,27 @@ void Desktop::graph(Rect r) {
     const double first=std::max(0.0,now-span);
     text(r.x+18,r.y+27,"实时曲线",ink,18,font.bold);
     for (int i=0;i<(pair.collision_scene() ? 5 : 4);++i) {
-        const char* title=metrics[i];
-        if (i==1 && pair.scene()==pd::Scene::drop) title="顶面 Y";
-        if (i==3 && pair.scene()==pd::Scene::shear) title="剪切力";
-        if (i==3 && pair.scene()==pd::Scene::twist) title="扭矩";
-        if (button({r.x+115+i*79,r.y+12,75,30},title,metric==i)) metric=i;
+        const auto tab=Metric(i);
+        if (button({r.x+115+i*79,r.y+12,75,30},curve_for(pair,tab).title,metric==tab)) metric=tab;
     }
+    const auto curve=curve_for(pair,metric);
+    const bool load=metric==Metric::elastic || metric==Metric::contact;
     const Rect plot{r.x+63,r.y+60,r.w-92,r.h-89};
     const bool inspect=plot.contains(input_->mouse);
     const int cursor=inspect ? std::clamp(int(std::round((input_->mouse.x()-plot.x)*span/plot.w)),
                                           0,int(points.size())-1) : int(points.size())-1;
     for (int i=0;i<2;++i) {
-        const auto val=value(points[cursor].samples[i],metric,pair.scene());
+        const auto val=curve(points[cursor].samples[i]);
         const float px=r.x+r.w-230+i*115;
         dot(px,r.y+27,4,sample[i]);
-        text(px+12,r.y+27,fmt(metric>=3 ? "%c   %.2f" : "%c   %.3f",'A'+i,val),sample[i],17,font.digits);
+        text(px+12,r.y+27,fmt(load ? "%c   %.2f" : "%c   %.3f",'A'+i,val),sample[i],17,font.digits);
     }
-    double low=metric<2 ? 0.6 : metric==2 ? 0.8 : -2;
-    double high=metric==0 ? 1.2 : metric==1 ? 1.4 : metric==2 ? 1.2 : 2;
-    if (metric==4) { low=0; high=4; }
+    double low=load ? -2 : metric==Metric::width ? 0.8 : 0.6;
+    double high=load ? 2 : metric==Metric::height ? 1.4 : 1.2;
+    if (metric==Metric::contact) { low=0; high=4; }
     for (auto& p:points) for (auto& s:p.samples) {
-        const double v=value(s,metric,pair.scene());
-        const double unit=metric==3 ? 2.0 : metric==4 ? 4.0 : 0.1;
+        const double v=curve(s);
+        const double unit=metric==Metric::elastic ? 2.0 : metric==Metric::contact ? 4.0 : 0.1;
         if (v<low) low=std::floor(v/unit)*unit;
         if (v>high) high=std::ceil(v/unit)*unit;
     }
@@ -582,7 +568,7 @@ void Desktop::graph(Rect r) {
     for (int i=0;i<=4;++i) {
         const double v=low+(high-low)*i/4;
         line(plot.x,py(v),plot.x+plot.w,py(v),border);
-        text(plot.x-10,py(v),fmt(metric==4 ? "%.0f" : metric==3 ? "%.1f" : "%.2f",v),soft,13,font.digits,1);
+        text(plot.x-10,py(v),fmt(metric==Metric::contact ? "%.0f" : metric==Metric::elastic ? "%.1f" : "%.2f",v),soft,13,font.digits,1);
     }
     for (int i=0;i<=6;++i) {
         const double n=first+span*i/6;
@@ -591,7 +577,7 @@ void Desktop::graph(Rect r) {
     for (int i=0;i<2;++i) {
         ImVec2 last{};
         for (const auto& p : points) {
-            ImVec2 cur{px(double(p.step)),py(value(p.samples[i],metric,pair.scene()))};
+            ImVec2 cur{px(double(p.step)),py(curve(p.samples[i]))};
             if (&p!=&points.front()) draw->AddLine(last,cur,sample[i],2.3f);
             last=cur;
         }
@@ -601,7 +587,7 @@ void Desktop::graph(Rect r) {
         const auto& point=points[cursor];
         const float marker=px(double(point.step));
         line(marker,plot.y,marker,plot.y+plot.h,soft);
-        for (int i=0;i<2;++i) dot(marker,py(value(point.samples[i],metric,pair.scene())),5,sample[i]);
+        for (int i=0;i<2;++i) dot(marker,py(curve(point.samples[i])),5,sample[i]);
         const float tx=std::clamp(marker-28,plot.x,plot.x+plot.w-56);
         fill({tx,plot.y-11,56,21},track,4);
         label({tx,plot.y-11,56,21},fmt("%.2fs",point.step/60.0),ink,13);

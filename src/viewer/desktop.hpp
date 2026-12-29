@@ -1,5 +1,6 @@
 #pragma once
 
+#include "curve.hpp"
 #include "render.hpp"
 
 #include <imgui.h>
@@ -34,7 +35,8 @@ public:
     explicit Desktop(std::filesystem::path assets);
     pd::Comparison pair;
     Camera camera;
-    int active = 1, metric = 0, iterations = 5;
+    int active = 1, iterations = 5;
+    Metric metric = Metric::volume;
     bool playing = true, loop = true, linked = true, heatmap = false;
     Edges edges = Edges::surface;
     std::string error, import_error;

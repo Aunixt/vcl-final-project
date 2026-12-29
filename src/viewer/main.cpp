@@ -253,7 +253,7 @@ void smoke(Application& app,const std::filesystem::path& dir) {
     for (int i=0;i<56;++i) frame({},1.0/30);
     check(pair.latest().step==104 && pair.history().size()==105,"Rebound history");
     click(layout.graph.x+365,layout.graph.y+26);
-    check(ui.metric==3,"Curve selection");
+    check(ui.metric==Metric::elastic,"Curve selection");
     save("rebound.bmp");
     frame({},1.0/30);
     frame({},1.0/30);
@@ -326,7 +326,7 @@ void smoke(Application& app,const std::filesystem::path& dir) {
     check(pair.solver(1).state().positions.col(0).maxCoeff()>0.7,"Twist angle");
     save("twist.bmp");
     select(pd::Scene::drop);
-    check(ui.metric==4,"Contact curve selected");
+    check(ui.metric==Metric::contact,"Contact curve selected");
     simulate(26);
     check(pair.latest().samples[0].contacts==25 && pair.latest().samples[0].contact_force>30,
           "Floor reaction");
@@ -389,7 +389,13 @@ void smoke(Application& app,const std::filesystem::path& dir) {
                   << ms/pd::CompressionRig::total_steps << " ms/frame, peak B " << peak << '\n';
     }
     click(bar.x+30,bar.y+21);
-    check(!ui.playing,"Pause after collision playback");
+    check(!ui.playing && pair.finished() && pair.history().size()==pd::CompressionRig::total_steps+1,
+          "Pausing on the final frame discarded the trial");
+    frame({.play=true});
+    check(ui.playing && pair.latest().step==0 && pair.history().size()==1,"Restart after final pause");
+    frame();
+    frame({.play=true});
+    check(!ui.playing,"Pause restarted trial");
     click(r.x+40,r.y+r.h-94);
     check(ui.linked,"Restore linked comparison");
     const auto model=[&](int k,int nodes,int cells,int edges) {

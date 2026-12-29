@@ -71,6 +71,7 @@ Collider Comparison::obstacle(int step) const {
 
 void Comparison::reset(Scene scene) {
     release();
+    trial_scene_ = scene;
     scene_ = scene;
     State initial{mesh().vertices(), Positions::Zero(mesh().vertices().rows(),3)};
     const bool clamped = !collision_scene() && scene!=Scene::free_drag;

@@ -1,8 +1,10 @@
 #include "checks.hpp"
 #include "pd/comparison.hpp"
 #include "camera.hpp"
+#include "curve.hpp"
 
 #include <iostream>
+#include <string_view>
 
 namespace {
 
@@ -65,6 +67,39 @@ void picking() {
     }
 }
 
+void curve_history() {
+    using viewer::curve_for;
+    using viewer::Metric;
+    pd::Comparison pair(pd::CompressionRig{2});
+    for (auto scene : {pd::Scene::shear, pd::Scene::twist}) {
+        pair.reset(scene);
+        for (int i=0; i<pd::CompressionRig::load_steps; ++i) pair.advance(5);
+        const auto before = pair.latest();
+        const bool shear = scene==pd::Scene::shear;
+        const auto field = shear ? &pd::Reading::shear : &pd::Reading::torque;
+        const std::string_view label = shear ? "剪切力" : "扭矩";
+        const auto check_curve = [&] {
+            const auto curve = curve_for(pair, Metric::elastic);
+            require(label == curve.title && curve.field == field, "Drag changed the curve quantity");
+            for (int i=0; i<2; ++i) {
+                require(curve(pair.history().at(before.step).samples[i]) == before.samples[i].*field,
+                        "Drag rewrote a historical load");
+            }
+        };
+        check_curve();
+        bool grabbed = false;
+        for (int f=0; f<int(pair.mesh().boundary().size()) && !grabbed; ++f)
+            grabbed = pair.pick(0, f, V3::Constant(1.0/3), true);
+        require(grabbed && pair.scene()==pd::Scene::free_drag, "Failed to release the upper clamp");
+        pair.advance(5);
+        pair.release();
+        check_curve();
+        pair.reset(pd::Scene::free_drag);
+        require(pair.history().size()==1 && curve_for(pair,Metric::elastic).field==&pd::Reading::force,
+                "New free-drag trial kept the old load axis");
+    }
+}
+
 void compare() {
     pd::Comparison pair;
     for (int n = 0; n < 48; ++n) pair.advance(5);
@@ -108,7 +143,8 @@ int main() {
         spring();
         picking();
         compare();
-        std::cout << "PASS  Spring, camera, picking, comparison, linked and independent grabs\n";
+        curve_history();
+        std::cout << "PASS  Spring, camera, picking, comparison, grabs and curve history\n";
     } catch (const std::exception& e) {
         std::cerr << "FAIL  " << e.what() << '\n';
         return 1;
