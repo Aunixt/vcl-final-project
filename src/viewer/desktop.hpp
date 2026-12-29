@@ -2,17 +2,12 @@
 
 #include "curve.hpp"
 #include "render.hpp"
+#include "widgets.hpp"
 
-#include <imgui.h>
 #include <array>
 #include <filesystem>
 
 namespace viewer {
-
-struct Fonts {
-    ImFont *body{}, *bold{}, *digits{};
-    void load();
-};
 
 struct Input {
     V2 mouse{-1,-1};
@@ -28,6 +23,11 @@ struct Layout {
     [[nodiscard]] Rect model_button(int i) const;
     [[nodiscard]] Rect tab(int i) const;
     [[nodiscard]] Rect coloring() const;
+    [[nodiscard]] float model_pitch() const;
+    [[nodiscard]] float load_pitch() const;
+    [[nodiscard]] Rect model_option(int row) const;
+    [[nodiscard]] Rect load_slider(int row) const;
+    [[nodiscard]] Rect material_slider(int row) const;
 };
 
 class Desktop {
@@ -50,15 +50,21 @@ public:
     void toggle();
 
 private:
+    // 面板先修改草稿，按“应用”才重置双样品并重建需要更新的分解。
     std::array<pd::Parameters,2> edits_{pair.solver(0).parameters(), pair.solver(1).parameters()};
     int slider_ = -1, speed_ = 1;
     double accumulator_{}, smoothed_ms_{}, fps_{};
     V2 last_{0,0}, anchor_{0,0};
     bool turning_{};
-    const Input* input_{};
+    Input input_{};
+    ui::Canvas canvas_;
     bool hand_ = false;
 
     void interact(const Layout& layout);
+    void tick(double dt);
+    [[nodiscard]] double seconds(double steps) const {
+        return steps * pair.solver(0).parameters().time_step;
+    }
     void header(float width);
     enum class Panel { material, loading, model };
     Panel active_panel_=Panel::material;
@@ -66,16 +72,16 @@ private:
     int model_=0, resolution_=7, applied_resolution_=7;
     std::filesystem::path assets_, source_;
     void model_bar(const Layout& layout);
-    void model_details(Rect rect);
+    void model_details(const Layout& layout);
     void switch_to(int index, const std::filesystem::path& source);
     void home();
     pd::Loading loads_{};
     [[nodiscard]] View view(Rect r) const;
     [[nodiscard]] std::optional<Hit> pick(const View& camera_view, int i) const;
     void tools(const Layout& layout);
-    void loading(Rect rect);
-    void material(Rect rect);
-    void inspector(Rect rect);
+    void loading(const Layout& layout);
+    void material(const Layout& layout);
+    void inspector(const Layout& layout);
     void transport(Rect rect);
     void progress(Rect rect);
     void graph(Rect rect);

@@ -98,7 +98,9 @@ if has_config("viewer") then
     target("pd_viewer")
         set_kind("binary")
         add_deps("pd_scenarios")
-        add_files("src/viewer/*.cpp")
+        -- Keep --smoke on the real application path, including in the packaged demo.
+        add_includedirs("src/viewer")
+        add_files("src/viewer/*.cpp", "tests/viewer_smoke.cpp")
         add_packages("imgui", "glfw", "glad")
         -- Allow the desktop demo to run without the MSYS2 runtime on PATH.
         if is_plat("mingw") then
