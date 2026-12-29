@@ -8,6 +8,9 @@ namespace pd {
 using TetPositions = Eigen::Matrix<double, 4, 3>;
 using TetGradient = Eigen::Matrix<double, 3, 4>;
 
+// Closest proper rotation in the Frobenius norm, including for reflected inputs.
+[[nodiscard]] Eigen::Matrix3d project_rotation(const Eigen::Matrix3d& F);
+
 struct RestTet {
     TetGradient gradient;
     double volume;

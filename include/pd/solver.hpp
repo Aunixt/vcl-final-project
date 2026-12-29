@@ -1,0 +1,78 @@
+#pragma once
+
+#include "pd/mesh.hpp"
+
+#include <cstdint>
+#include <memory>
+
+namespace pd {
+
+struct Parameters {
+    double time_step = 1.0 / 60.0;
+    double density = 1.0;
+    double stiffness = 60.0;  // Rotation energy per unit rest volume.
+    bool operator==(const Parameters&) const = default;
+};
+
+struct State {
+    Positions positions;
+    Positions velocities;
+    std::uint64_t step = 0;
+};
+
+struct StepInput {
+    Eigen::Vector3d gravity = Eigen::Vector3d::Zero();
+    Positions forces;           // N rows in vertex order. Empty means zero.
+    Positions fixed_positions;  // Rows follow fixed_vertices(). Empty holds the last positions.
+    int iterations = 5;
+    double tolerance = 0.0;     // Positive enables early exit on normalized free-vertex change.
+};
+
+struct Iteration {
+    double after_local;        // E(Q^k, P^{k+1})
+    double after_global;       // E(Q^{k+1}, P^{k+1})
+    double relative_residual;  // Linear solve, normalized by max(1, ||rhs||).
+    double relative_change;    // RMS vertex change / rest bounding-box diagonal.
+};
+
+struct StepReport {
+    std::vector<Iteration> iterations;
+    bool converged = false;
+    Eigen::VectorXd volume_ratios;  // Signed det(F) per tetrahedron.
+    double volume_ratio = 0.0;
+    double min_j = 0.0;
+    int nonpositive = 0;
+    double local_ms = 0.0;    // Rotation projection and RHS assembly.
+    double global_ms = 0.0;   // Three-column solve.
+    double total_ms = 0.0;    // Entire step including diagnostics.
+};
+
+class Solver {
+public:
+    explicit Solver(std::shared_ptr<const TetMesh> mesh, Parameters parameters = {},
+                    std::vector<int> fixed = {});
+    ~Solver();
+
+    // Retains the physical state. An identical configuration reuses the factorization.
+    void prepare(Parameters parameters, std::vector<int> fixed);
+    void reset(State state);
+    [[nodiscard]] StepReport step(const StepInput& input = {});
+
+    [[nodiscard]] const TetMesh& mesh() const { return *mesh_; }
+    [[nodiscard]] const State& state() const { return state_; }
+    [[nodiscard]] const Parameters& parameters() const;
+    [[nodiscard]] const Eigen::VectorXd& masses() const;
+    [[nodiscard]] const std::vector<int>& fixed_vertices() const;
+    [[nodiscard]] std::size_t factorizations() const { return factorizations_; }
+    [[nodiscard]] double last_prepare_ms() const { return last_prepare_ms_; }
+
+private:
+    struct System;
+    std::shared_ptr<const TetMesh> mesh_;
+    std::unique_ptr<System> system_;
+    State state_;
+    std::size_t factorizations_ = 0;
+    double last_prepare_ms_ = 0.0;
+};
+
+}  // namespace pd

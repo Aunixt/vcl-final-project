@@ -1,0 +1,264 @@
+#include "pd/solver.hpp"
+
+#include <Eigen/LU>
+#include <Eigen/SparseCholesky>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+namespace pd {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+using Sparse = Eigen::SparseMatrix<double>;
+using Triplet = Eigen::Triplet<double>;
+
+double elapsed_ms(Clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+
+void validate_rows(const Positions& values, Eigen::Index rows, const char* name) {
+    if (values.rows() != rows || !values.allFinite()) {
+        throw std::invalid_argument(std::string("Wrong size or non-finite ") + name);
+    }
+}
+
+double inertia(const Positions& q, const Positions& y, const Eigen::VectorXd& diagonal) {
+    return 0.5 * diagonal.dot((q - y).rowwise().squaredNorm());
+}
+
+void measure_volumes(const TetMesh& mesh, const Positions& q, StepReport& report) {
+    report.volume_ratios.resize(mesh.elements().size());
+    double volume = 0.0;
+    int e = 0;
+    for (const auto& element : mesh.elements()) {
+        const double j = element.rest.deformation_gradient(element.gather(q)).determinant();
+        if (!std::isfinite(j)) {
+            throw std::runtime_error("Non-finite volume ratio at tetrahedron " + std::to_string(e));
+        }
+        report.volume_ratios(e++) = j;
+        volume += j * element.rest.volume;
+        if (j <= 0.0) ++report.nonpositive;
+    }
+    report.min_j = report.volume_ratios.minCoeff();
+    report.volume_ratio = volume / mesh.volume();
+    if (!std::isfinite(report.volume_ratio)) throw std::runtime_error("Non-finite total volume");
+}
+
+}  // namespace
+
+struct Solver::System {
+    Parameters params;
+    std::vector<int> fixed, free, free_index;
+    Eigen::VectorXd mass, diagonal, weights;
+    Sparse Hff, Hfc;
+    Eigen::SimplicialLLT<Sparse> factor;
+
+    System(const TetMesh& mesh, Parameters p, std::vector<int> ids)
+        : params(p), fixed(std::move(ids)), free_index(mesh.vertices().rows(), -1) {
+        const int n = static_cast<int>(mesh.vertices().rows());
+        const double h2 = p.time_step * p.time_step;
+        if (!(p.time_step > 0 && h2 > 0 && p.density > 0 && p.stiffness >= 0) ||
+            !std::isfinite(h2) || !std::isfinite(p.density) || !std::isfinite(p.stiffness)) {
+            throw std::invalid_argument("Invalid time step, density or stiffness");
+        }
+
+        std::vector<int> fixed_index(n, -1);
+        int column = 0;
+        for (int id : fixed) {
+            if (id < 0 || id >= n || fixed_index[id] != -1) {
+                throw std::invalid_argument("Invalid or duplicate fixed vertex");
+            }
+            fixed_index[id] = column++;
+        }
+        for (int id = 0; id < n; ++id) {
+            if (fixed_index[id] == -1) {
+                free_index[id] = static_cast<int>(free.size());
+                free.push_back(id);
+            }
+        }
+        mass = p.density * mesh.vertex_volumes();
+        diagonal = mass / h2;
+        if (!diagonal.allFinite() || !mass.allFinite() || diagonal.minCoeff() <= 0.0) {
+            throw std::invalid_argument("Invalid mass or inertia diagonal");
+        }
+        if (free.empty()) return;
+
+        // Assemble only rows that survive elimination. Repeated triplets from
+        // adjacent elements are summed when the two sparse blocks are compressed.
+        std::vector<Triplet> ff, fc;
+        ff.reserve(free.size() + 16 * mesh.elements().size());
+        for (int id : free) ff.emplace_back(free_index[id], free_index[id], diagonal(id));
+        weights.resize(mesh.elements().size());
+        int e = 0;
+        for (const auto& [ids, rest] : mesh.elements()) {
+            const double w = weights(e++) = p.stiffness * rest.volume;
+            const Eigen::Matrix4d K = w * rest.gradient.transpose() * rest.gradient;
+            if (!K.allFinite()) throw std::invalid_argument("Invalid element stiffness");
+            for (int i = 0; i < 4; ++i) {
+                const int row = free_index[ids[i]];
+                if (row < 0) continue;
+                for (int j = 0; j < 4; ++j) {
+                    if (K(i,j) == 0.0) continue;
+                    const int col = free_index[ids[j]];
+                    if (col >= 0) ff.emplace_back(row, col, K(i,j));
+                    else fc.emplace_back(row, fixed_index[ids[j]], K(i,j));
+                }
+            }
+        }
+        Hff.resize(free.size(), free.size());
+        Hfc.resize(free.size(), fixed.size());
+        Hff.setFromTriplets(ff.begin(), ff.end());
+        Hfc.setFromTriplets(fc.begin(), fc.end());
+        if (!Hff.coeffs().allFinite() || !Hfc.coeffs().allFinite()) {
+            throw std::invalid_argument("Non-finite assembled matrix");
+        }
+        factor.compute(Hff);
+        if (factor.info() != Eigen::Success) throw std::runtime_error("Sparse Cholesky failed");
+    }
+};
+
+Solver::Solver(std::shared_ptr<const TetMesh> mesh, Parameters parameters, std::vector<int> fixed)
+    : mesh_(std::move(mesh)) {
+    if (!mesh_) throw std::invalid_argument("Missing mesh");
+    prepare(parameters, std::move(fixed));
+    state_ = {mesh_->vertices(), Positions::Zero(mesh_->vertices().rows(), 3)};
+}
+
+Solver::~Solver() = default;
+
+const Parameters& Solver::parameters() const { return system_->params; }
+const Eigen::VectorXd& Solver::masses() const { return system_->mass; }
+const std::vector<int>& Solver::fixed_vertices() const { return system_->fixed; }
+
+void Solver::prepare(Parameters parameters, std::vector<int> fixed) {
+    if (system_ && system_->params == parameters && system_->fixed == fixed) return;
+    const auto start = Clock::now();
+    // Construct first so a rejected parameter change cannot invalidate the active system.
+    system_ = std::make_unique<System>(*mesh_, parameters, std::move(fixed));
+    last_prepare_ms_ = elapsed_ms(start);
+    if (!system_->free.empty()) ++factorizations_;
+}
+
+void Solver::reset(State state) {
+    validate_rows(state.positions, mesh_->vertices().rows(), "positions");
+    validate_rows(state.velocities, mesh_->vertices().rows(), "velocities");
+    state_ = std::move(state);
+}
+
+StepReport Solver::step(const StepInput& input) {
+    const auto start = Clock::now();
+    const auto& s = *system_;
+    const auto& elements = mesh_->elements();
+    const auto& old = state_.positions;
+    const Eigen::Index nf = static_cast<Eigen::Index>(s.free.size());
+    const Eigen::Index nc = static_cast<Eigen::Index>(s.fixed.size());
+    if (!input.gravity.allFinite() || input.iterations < 1 ||
+        !std::isfinite(input.tolerance) || input.tolerance < 0.0) {
+        throw std::invalid_argument("Invalid acceleration or iteration controls");
+    }
+    if (input.forces.rows()) validate_rows(input.forces, old.rows(), "forces");
+    if (input.fixed_positions.rows()) validate_rows(input.fixed_positions, nc, "fixed positions");
+    if (state_.step == std::numeric_limits<std::uint64_t>::max()) {
+        throw std::overflow_error("Step counter exhausted");
+    }
+
+    StepReport report;
+    const double h = s.params.time_step;
+    // A single backward-Euler prediction is shared by every local/global iteration.
+    Positions y = old + h * state_.velocities;
+    y.rowwise() += (h * h) * input.gravity.transpose();
+    if (input.forces.rows()) y += s.diagonal.cwiseInverse().asDiagonal() * input.forces;
+    if (!y.allFinite()) throw std::runtime_error("Non-finite prediction");
+
+    Positions q = y;
+    Positions targets(nc, 3);
+    for (Eigen::Index i = 0; i < nc; ++i) {
+        if (input.fixed_positions.rows()) targets.row(i) = input.fixed_positions.row(i);
+        else targets.row(i) = old.row(s.fixed[i]);
+        q.row(s.fixed[i]) = targets.row(i);
+    }
+
+    if (nf > 0) {
+        Positions base(nf, 3), rhs(nf, 3), solution(nf, 3);
+        for (Eigen::Index i = 0; i < nf; ++i) {
+            const int id = s.free[i];
+            base.row(i) = s.diagonal(id) * y.row(id);
+        }
+        if (nc > 0) base.noalias() -= s.Hfc * targets;
+
+        std::vector<Eigen::Matrix3d> projections(elements.size());
+        for (int k = 0; k < input.iterations; ++k) {
+            const auto local_start = Clock::now();
+            rhs = base;
+            double local_energy = inertia(q, y, s.diagonal);
+            for (std::size_t e = 0; e < elements.size(); ++e) {
+                const auto& element = elements[e];
+                const auto F = element.rest.deformation_gradient(element.gather(q));
+                try {
+                    projections[e] = project_rotation(F).transpose();
+                } catch (const std::exception& error) {
+                    throw std::runtime_error("Local projection at tetrahedron " + std::to_string(e) +
+                                             " - " + error.what());
+                }
+                const double w = s.weights(e);
+                local_energy += 0.5 * w * (F.transpose() - projections[e]).squaredNorm();
+                const TetPositions b = w * element.rest.gradient.transpose() * projections[e];
+                for (int i = 0; i < 4; ++i) {
+                    const int row = s.free_index[element.vertices[i]];
+                    if (row >= 0) rhs.row(row) += b.row(i);
+                }
+            }
+            if (!std::isfinite(local_energy) || !rhs.allFinite()) {
+                throw std::runtime_error("Non-finite local energy or right-hand side");
+            }
+            report.local_ms += elapsed_ms(local_start);
+
+            const auto global_start = Clock::now();
+            solution = s.factor.solve(rhs);
+            report.global_ms += elapsed_ms(global_start);
+            if (s.factor.info() != Eigen::Success || !solution.allFinite()) {
+                throw std::runtime_error("Global solve failed");
+            }
+            const double residual = (s.Hff * solution - rhs).norm() / std::max(1.0, rhs.norm());
+            double squared_change = 0;
+            for (Eigen::Index i = 0; i < nf; ++i) {
+                auto row = q.row(s.free[i]);
+                squared_change += (row - solution.row(i)).squaredNorm();
+                row = solution.row(i);
+            }
+            const double change = std::sqrt(squared_change / nf) / mesh_->diameter();
+
+            // Keep the previous local targets unchanged when measuring the global step.
+            double global_energy = inertia(q, y, s.diagonal);
+            for (std::size_t e = 0; e < elements.size(); ++e) {
+                const auto& element = elements[e];
+                const auto F = element.rest.deformation_gradient(element.gather(q));
+                global_energy += 0.5 * s.weights(e) * (F.transpose() - projections[e]).squaredNorm();
+            }
+            if (!std::isfinite(global_energy) || !std::isfinite(residual) || !std::isfinite(change)) {
+                throw std::runtime_error("Non-finite global diagnostics");
+            }
+            report.iterations.push_back({local_energy, global_energy, residual, change});
+            if (input.tolerance > 0.0 && change <= input.tolerance) {
+                report.converged = true;
+                break;
+            }
+        }
+    } else {
+        report.converged = true;  // Purely prescribed motion, no linear system.
+    }
+
+    Positions velocities = (q - old) / h;
+    if (!velocities.allFinite()) throw std::runtime_error("Non-finite velocity");
+    measure_volumes(*mesh_, q, report);
+    state_ = {std::move(q), std::move(velocities), state_.step + 1};
+    report.total_ms = elapsed_ms(start);
+    return report;
+}
+
+}  // namespace pd

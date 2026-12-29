@@ -25,7 +25,7 @@ target_end()
 target("pd_tests")
     set_kind("binary")
     add_deps("pd_core")
-    add_files("tests/numerics.cpp")
+    add_files("tests/numerics.cpp", "tests/dynamics.cpp")
     add_tests("numerics")
 target_end()
 
