@@ -2,13 +2,15 @@
 
 可视计算与交互概论期末项目。项目独立开发，所有资料、代码和实验都放在此目录下。
 
-**当前进度**　第六阶段完成。两个四面体弹性体可以同步压缩、拉伸、剪切、扭转、落地、接受球形压头加载或由鼠标拖动。可独立修改材料，共用加载条件，查看局部体积变化、接触点和力的时间曲线。
+**第七阶段完成**　支持方块、波纹柱、拱桥、齿轮和工字梁，也可以导入自己的三维模型。两个样品共用几何与加载轨迹，材料各自独立。可做压缩、拉伸、剪切、扭转、落地、球形压入与鼠标拖动实验。
 
-![落地第 26 步。两种材料各有 25 个受力顶点，体积比分别为 0.666 和 0.961。](docs/validation/phase6/drop.png)
+![齿轮扭转 40°，通孔和轮齿随四面体网格变形，双样品同步显示扭矩。](docs/validation/phase7/gear.png)
 
-**启动演示**　构建后运行 `xmake.exe run pd_viewer`。推荐先选“落地”，按空格暂停，用 N 单步查看接触力的峰值。再选“压头”，用 J 查看局部体积比，W 切换线框。左键拖动，右键旋转，滚轮缩放。详见[第六阶段演示与结果](docs/phase6.md)。
+**快速体验**　构建后运行 `xmake.exe run pd_viewer`。选“拱桥”和“剪切”，按 J 显示局部体积变化。切到“齿轮”和“扭转”，按 W 切换实体、表面线和完整线框。空格暂停，N 单步，F 复位视角。左键拖动，右键旋转，滚轮缩放。[快速操作](docs/quickstart.txt)与[第七阶段验证](docs/phase7.md)提供更多示例。
 
-**默认落地实验**　两个样品在第 16 步首次接触地面。B 加了体积保持项，接触力峰值提前 5 步出现。整个过程中，A 和 B 的最小单元体积比分别为 0.450 和 0.836。这里的力和位移都使用模型单位。
+**模型导入**　从 Windows 文件选择器打开，或将文件拖到程序窗口。支持文本格式 Medit `.mesh`、TetGen `.node` 与 `.ele`、Gmsh 2.2 `.msh`，以及单个闭合 OBJ 表面的体素近似。程序将模型等比缩放到单位高度，保留 Y 轴朝上。详见[输入限制、夹具与测量](docs/phase7.md)。
+
+**方块落地实验**　两个样品在第 16 步首次接触地面。B 加了体积保持项，接触力峰值提前 5 步出现。整个过程中，A 和 B 的最小单元体积比分别为 0.450 和 0.836。这里的力和位移都使用模型单位。
 
 **压缩实验**　保持末步，体积项让中部宽度增加约 12%。只加应变项的方块外形与基线接近，顶面弹性恢复力却从 15.20 增至 33.00 个模型单位。详见[实验报告与曲线](docs/phase4.md)。
 
@@ -23,6 +25,7 @@
 | [第四阶段材料对照](docs/phase4.md) | 压缩时为何向侧面鼓起？体积保持和应变限制分别如何影响恢复力和回弹？ |
 | [第五阶段桌面演示](docs/phase5.md) | 怎样切换视图、调整材料、联动拖动和读取实时曲线？怎样复测交互？ |
 | [第六阶段碰撞与加载](docs/phase6.md) | 如何比较落地、压入和不同夹具运动？接触力、扭矩和穿透误差怎样核对？ |
+| [第七阶段复杂模型](docs/phase7.md) | 如何导入外部体网格？怎样测量非规则模型？怎样发现和处理强冲击下的单元翻转？ |
 | [四篇论文及阅读位置](references/README.md) | 哪些公式来自原论文？怎样查到作者公开的全文及准确出版信息？ |
 
 ## 在 Windows 上构建和验证
@@ -37,6 +40,8 @@ xmake.exe run pd_tests
 xmake.exe run pd_material_tests
 xmake.exe run pd_contact_tests --csv "$($PWD.Path)\build\phase6.csv"
 xmake.exe run pd_experiments "$($PWD.Path)\build\phase4"
+xmake.exe run pd_model_tests --csv "$($PWD.Path)\build\phase7.csv"
+xmake.exe run pd_impact "$($PWD.Path)\build\beam-impact.csv"
 xmake.exe run pd_gl_check
 xmake.exe run pd_viewer
 ```
@@ -44,9 +49,12 @@ xmake.exe run pd_viewer
 - `xmake.exe test` 运行已注册的数值测试。`pd_tests` 可直接查看目标值、残差、运动误差和耗时。要保存结果，运行 `xmake.exe run pd_tests --csv "$($PWD.Path)\build\phase3.csv"`。仓库保留一份[实测数据](docs/validation/phase3.csv)。
 - `pd_material_tests` 核对材料投影、极端输入、联合装配、恢复力与小网格回弹。`pd_experiments` 生成第四阶段的三份 CSV，绘图方法见[复现说明](docs/phase4.md)。
 - `pd_contact_tests` 核对单边接触、摩擦、回弹、拖动、加载与力矩，重放五种新增场景。输出格式见[逐步数据](docs/validation/phase6/loads.csv)。
+- `pd_mesh_io_tests`、`pd_obj_tests` 和 `pd_model_tests` 检查外部网格、体素化和双样品场景。带 `--csv` 的模型测试导出[完整试验汇总](docs/validation/phase7/trials.csv)。`pd_impact` 导出[工字梁冲击对照](docs/validation/phase7/beam-impact.csv)。
 - `pd_gl_check` 单独检查图形驱动。它在隐藏窗口中创建 OpenGL 3.3 Core 上下文，用 ImGui 绘制矩形，读回中心和背景像素后退出。通过时打印显卡、OpenGL 版本和 `PASS`。
 - `pd_viewer` 启动三维演示。追加 `--smoke "$($PWD.Path)\build\viewer-smoke"` 可以回放交互并保存帧缓冲图像。
 - 只验证数值计算时，将第一行中的 `--viewer=y` 替换为 `--viewer=n`，随后执行构建与数值测试，跳过 `pd_gl_check` 和 `pd_viewer`。拾取和拖拽的数值测试仍可运行。
+
+**本地演示包**　在 Release 构建后运行 `& .\tools\package_viewer.ps1`，生成 `build/D5-Viewer-Win64.zip`。保留完整目录解压即可运行。版本库保留源码、模型、打包脚本、数据和截图，生成的压缩包只存放在本机。
 
 [构建文件](xmake.lua) 指定直接依赖的版本。默认图形构建使用 [版本锁](xmake-requires.lock)，纯数值配置只请求固定版本的 Eigen，保留图形构建的锁文件。构建产物写在 `build/`。课程选题网页和论文的本地副本保留在工作目录，第三方依赖使用 Xmake 自身的包缓存。
 

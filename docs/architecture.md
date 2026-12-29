@@ -28,6 +28,8 @@ pd_experiments --> pd_scenarios
 pd_material_tests --> pd_scenarios
 pd_interaction_tests --> pd_scenarios
 pd_contact_tests --> pd_scenarios
+pd_mesh_io_tests, pd_obj_tests --> pd_core
+pd_model_tests, pd_impact --> pd_scenarios
 pd_tests       --> pd_core
 pd_viewer      --> GLFW + GLAD + OpenGL + Dear ImGui
 pd_gl_check    --> GLFW + GLAD + OpenGL + Dear ImGui
@@ -43,6 +45,8 @@ pd_gl_check    --> GLFW + GLAD + OpenGL + Dear ImGui
 | `pd_viewer` | `src/viewer/` | 处理 GLFW 输入、相机、拾取、ImGui 面板和曲线。OpenGL 着色器内嵌于 `render.cpp`，支持抗锯齿、单元着色和完整线框 |
 | `pd_interaction_tests` | `tests/interaction.cpp` | 无窗口核对屏幕坐标、可见面拾取、拖拽解析解、双样品曲线记录和回滚 |
 | `pd_contact_tests` | `tests/contact.cpp` | 验证接触解析解、顶面力与扭矩、加载参数和五种新场景，导出[逐步数据](validation/phase6/loads.csv) |
+| `pd_mesh_io_tests`、`pd_obj_tests` | `tests/mesh_io.cpp`、`tests/obj_volume.cpp` | 核对体网格导入、重定向、体素化、拓扑和异常输入 |
+| `pd_model_tests`、`pd_impact` | `tests/models.cpp`、`src/experiments/impact.cpp` | 复杂模型的加载回归、夹具读数、模型切换、翻转与冲击参数试验 |
 | `pd_experiments` | `src/experiments/` | 无窗口运行四组压缩与回弹，导出参考轨迹、材料层坐标、迭代预算与误差对照 |
 
 **依赖边界**　运行时的状态由场景管理，桌面端读取求解器提交的最新状态。渲染代码可以将坐标转换为单精度，不能回写物理位置。交互动作在下一物理步开始时生效。图形线程内管理所有 GL 资源，先释放资源和界面后端，再销毁窗口。
@@ -89,6 +93,10 @@ int main() {
 
 [`Loading`](../include/pd/comparison.hpp) 保存两个样品共用的加载参数。切换场景或应用参数会复位两者及曲线。落地释放全部顶点，压头保留底面约束。[`Collider`](../include/pd/contact.hpp) 描述步初位置和步内平移速度。`StepReport::contact` 记录最终受力顶点、法向力、修正前后穿透量与迭代误差。接触和拖动均可复用材料矩阵分解。
 
+**模型切换**　[`load_model`](../src/scenarios/models.cpp) 调用[体网格读取器](../src/core/mesh_io.cpp)或 [OBJ 体素化](../src/core/obj_volume.cpp)，建立单位高度的 `CompressionRig`。夹持区和中截面测量点在静止网格上预计算。`Comparison::replace_mesh` 成功构造新的一对求解器后再替换原状态。渲染器检测共享网格变化，一次性更新线框索引和法线分组。
+
+**翻转保护**　桌面对照通过 `Loading::guard_orientation` 默认启用保护，直接创建 `StepInput` 时默认关闭。PD 末轮后记录 `raw_min_j`，在需要时进行质量加权的局部体积修正，再由最终位置恢复速度。`corrections` 计入每次局部修正。迭代日志和接触乘子对应修正前的求解，详见[冲击对照](phase7.md)。
+
 **分解复用**　$H=M/h^2+\sum_i w_iG_i^\top G_i$。三种体材料共用同一梯度算子。改变位置、速度、外力、夹具目标、允许区间或在固定总权重下重新分配各项权重，不需要重新分解。步长、密度、材料总权重或已知点列表变化时重新装配。更换静止网格时建立新求解器。
 
 [`Comparison`](../src/scenarios/comparison.cpp) 管理两个独立求解器、夹具、拾取点和同步历史。它先保存双样品状态，两个求解与测量均成功才更新显示数据。拖动通过[弹簧秩一更新](phase5.md)复用分解。`Desktop` 管理墙钟、界面草稿和相机。批处理与桌面程序调用相同的 `CompressionRig`。
@@ -98,7 +106,7 @@ int main() {
 1. 桌面端收集输入。ImGui 正在处理鼠标或键盘时，避免同时触发镜头或拾取。拾取使用边界三角形的顶点编号与重心坐标，按下时确定，拖动期间只改目标。
 2. 桌面时钟按倍率累加时间。固定 $h=1/60$ 秒，每个显示帧最多推进 4 步。暂停时清除积压时间，单步只推进一次 $h$。超出预算时丢弃积压的整步，保持模拟步长固定。
 3. 每步先按物理步号采样夹具轨迹，再计算一次预测位置。所有单元读取同一份当前迭代位置，独立投影。把贡献汇总后解三列右端。若存在障碍物，每一轮全局步都用投影 Gauss–Seidel 修正接触。默认每步 5 轮。
-4. 更新速度和诊断量。以 $J_e=\det F_e$ 表示单元有符号体积比，用静止体积加权得到总体积比。额外报告最小 $J_e$ 和 $J_e\le 0$ 的单元数，避免局部翻转被平均值掩盖。
+4. 若开启保护，先检查并修正过小的有符号体积比。再更新速度和诊断量。以 $J_e=\det F_e$ 表示单元有符号体积比，用静止体积加权得到总体积比。额外报告最小 $J_e$ 和 $J_e\le 0$ 的单元数，避免局部翻转被平均值掩盖。
 5. 按样品上传几何，先生成光源深度图，再绘制地面、表面和线框。两个样品共用相机、色标和时间轴。界面叠加接触标记、统计曲线和控件。
 
 批处理路径按物理步号推进，直接调用场景层，不使用墙钟积压策略。每组实验记录网格、质量、步长、材料参数、约束和迭代轮数，分别计时预处理、局部步和全局步。
@@ -112,6 +120,7 @@ int main() {
 | 形变求解 | 从一批共享顶点的四面体装配系统。检查已知点消元、刚体静止保持、重力自由落体与迭代目标变化 | [已验证](phase3.md) |
 | 材料和夹具 | 对照算例三和混合单元手算验证体积与应变投影。比较四种材料的压缩、回弹、恢复力和迭代误差 | [已验证](phase4.md) |
 | 接触与加载 | 平面与移动球面接触、穿透与速度处理、五种新场景、力矩、动态阴影和完整回放 | [已验证](phase6.md) |
+| 复杂几何体 | 文本体网格、闭合表面体素化、夹持区与截面测量、四个示例、局部翻转保护与回放 | [已验证](phase7.md) |
 | 首个交互场景 | 两个方块由同一时间线驱动，可暂停、单步、重置、切换材料，支持拾取拖动、局部体积着色、完整线框和实时统计 | [已验证](phase5.md) |
 
-每轴 4 格的规则方块有 125 个顶点和 384 个单元。每轴 8 格时有 729 个顶点和 3072 个单元。结合[网格耗时](phase3.md)和[四组对照](phase4.md)，交互场景采用每轴 4 格、固定步长 $1/60$ 秒和默认每步 5 轮。详见[压缩演示](phase5.md)和[碰撞整帧测量](phase6.md)。
+每轴 4 格的规则方块有 125 个顶点和 384 个单元。每轴 8 格时有 729 个顶点和 3072 个单元。结合[网格耗时](phase3.md)和[四组对照](phase4.md)，方块对照采用每轴 4 格、固定步长 $1/60$ 秒和默认每步 5 轮。详见[压缩演示](phase5.md)和[碰撞整帧测量](phase6.md)。
