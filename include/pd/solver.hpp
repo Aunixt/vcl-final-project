@@ -1,18 +1,12 @@
 #pragma once
 
+#include "pd/material.hpp"
 #include "pd/mesh.hpp"
 
 #include <cstdint>
 #include <memory>
 
 namespace pd {
-
-struct Parameters {
-    double time_step = 1.0 / 60.0;
-    double density = 1.0;
-    double stiffness = 60.0;  // Rotation energy per unit rest volume.
-    bool operator==(const Parameters&) const = default;
-};
 
 struct State {
     Positions positions;
@@ -42,7 +36,10 @@ struct StepReport {
     double volume_ratio = 0.0;
     double min_j = 0.0;
     int nonpositive = 0;
-    double local_ms = 0.0;    // Rotation projection and RHS assembly.
+    std::size_t volume_iterations = 0;  // Total inner steps across all local solves.
+    std::size_t volume_fallbacks = 0;
+    std::size_t volume_reuses = 0;
+    double local_ms = 0.0;    // Material projections and RHS assembly.
     double global_ms = 0.0;   // Three-column solve.
     double total_ms = 0.0;    // Entire step including diagnostics.
 };

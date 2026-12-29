@@ -1,22 +1,10 @@
 #include "pd/tetrahedron.hpp"
 
 #include <Eigen/LU>
-#include <Eigen/SVD>
 #include <cmath>
 #include <stdexcept>
 
 namespace pd {
-
-Eigen::Matrix3d project_rotation(const Eigen::Matrix3d& F) {
-    if (!F.allFinite()) throw std::invalid_argument("Non-finite deformation gradient");
-    Eigen::JacobiSVD<Eigen::Matrix3d, Eigen::ComputeFullU | Eigen::ComputeFullV> svd(F);
-    if (svd.info() != Eigen::Success) throw std::runtime_error("Rotation SVD failed");
-    Eigen::Matrix3d U = svd.matrixU();
-    const auto& V = svd.matrixV();
-    // Eigen orders singular values from large to small. Correct the least costly axis.
-    if (U.determinant() * V.determinant() < 0.0) U.col(2) *= -1.0;
-    return U * V.transpose();
-}
 
 RestTet RestTet::from_positions(const TetPositions& rest) {
     // D takes the three edge differences from a 4-by-3 local position matrix.

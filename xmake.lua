@@ -29,6 +29,25 @@ target("pd_tests")
     add_tests("numerics")
 target_end()
 
+target("pd_scenarios")
+    set_kind("static")
+    add_deps("pd_core", {public = true})
+    add_files("src/scenarios/*.cpp")
+target_end()
+
+target("pd_experiments")
+    set_kind("binary")
+    add_deps("pd_scenarios")
+    add_files("src/experiments/compression.cpp")
+target_end()
+
+target("pd_material_tests")
+    set_kind("binary")
+    add_deps("pd_scenarios")
+    add_files("tests/materials.cpp")
+    add_tests("materials")
+target_end()
+
 if has_config("viewer") then
     add_requires("glfw 3.4", {system = false})
     add_requires("glad v0.1.36", {system = false, configs = {gl_version = "3.3"}})

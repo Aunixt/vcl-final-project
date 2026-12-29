@@ -54,7 +54,7 @@ void measure_volumes(const TetMesh& mesh, const Positions& q, StepReport& report
 struct Solver::System {
     Parameters params;
     std::vector<int> fixed, free, free_index;
-    Eigen::VectorXd mass, diagonal, weights;
+    Eigen::VectorXd mass, diagonal;
     Sparse Hff, Hfc;
     Eigen::SimplicialLLT<Sparse> factor;
 
@@ -62,10 +62,6 @@ struct Solver::System {
         : params(p), fixed(std::move(ids)), free_index(mesh.vertices().rows(), -1) {
         const int n = static_cast<int>(mesh.vertices().rows());
         const double h2 = p.time_step * p.time_step;
-        if (!(p.time_step > 0 && h2 > 0 && p.density > 0 && p.stiffness >= 0) ||
-            !std::isfinite(h2) || !std::isfinite(p.density) || !std::isfinite(p.stiffness)) {
-            throw std::invalid_argument("Invalid time step, density or stiffness");
-        }
 
         std::vector<int> fixed_index(n, -1);
         int column = 0;
@@ -93,10 +89,8 @@ struct Solver::System {
         std::vector<Triplet> ff, fc;
         ff.reserve(free.size() + 16 * mesh.elements().size());
         for (int id : free) ff.emplace_back(free_index[id], free_index[id], diagonal(id));
-        weights.resize(mesh.elements().size());
-        int e = 0;
         for (const auto& [ids, rest] : mesh.elements()) {
-            const double w = weights(e++) = p.stiffness * rest.volume;
+            const double w = p.total_stiffness() * rest.volume;
             const Eigen::Matrix4d K = w * rest.gradient.transpose() * rest.gradient;
             if (!K.allFinite()) throw std::invalid_argument("Invalid element stiffness");
             for (int i = 0; i < 4; ++i) {
@@ -136,7 +130,16 @@ const Eigen::VectorXd& Solver::masses() const { return system_->mass; }
 const std::vector<int>& Solver::fixed_vertices() const { return system_->fixed; }
 
 void Solver::prepare(Parameters parameters, std::vector<int> fixed) {
-    if (system_ && system_->params == parameters && system_->fixed == fixed) return;
+    parameters.validate();
+    if (system_ && system_->fixed == fixed &&
+        system_->params.time_step == parameters.time_step &&
+        system_->params.density == parameters.density &&
+        system_->params.total_stiffness() == parameters.total_stiffness()) {
+        // All three terms have the same gradient operator. Bounds and splitting
+        // a fixed total stiffness across terms change only the local targets.
+        system_->params = parameters;
+        return;
+    }
     const auto start = Clock::now();
     // Construct first so a rejected parameter change cannot invalidate the active system.
     system_ = std::make_unique<System>(*mesh_, parameters, std::move(fixed));
@@ -191,7 +194,7 @@ StepReport Solver::step(const StepInput& input) {
         }
         if (nc > 0) base.noalias() -= s.Hfc * targets;
 
-        std::vector<Eigen::Matrix3d> projections(elements.size());
+        std::vector<MaterialTargets> projections(elements.size());
         for (int k = 0; k < input.iterations; ++k) {
             const auto local_start = Clock::now();
             rhs = base;
@@ -199,15 +202,21 @@ StepReport Solver::step(const StepInput& input) {
             for (std::size_t e = 0; e < elements.size(); ++e) {
                 const auto& element = elements[e];
                 const auto F = element.rest.deformation_gradient(element.gather(q));
+                auto& targets_e = projections[e];
                 try {
-                    projections[e] = project_rotation(F).transpose();
+                    const auto* previous = k == 0 ? nullptr : &targets_e.volume;
+                    targets_e = project_material(F, s.params, previous);
                 } catch (const std::exception& error) {
                     throw std::runtime_error("Local projection at tetrahedron " + std::to_string(e) +
                                              " - " + error.what());
                 }
-                const double w = s.weights(e);
-                local_energy += 0.5 * w * (F.transpose() - projections[e]).squaredNorm();
-                const TetPositions b = w * element.rest.gradient.transpose() * projections[e];
+                report.volume_iterations += targets_e.volume_iterations;
+                report.volume_fallbacks += targets_e.volume_fallback;
+                report.volume_reuses += targets_e.reused_volume;
+                const double volume = element.rest.volume;
+                local_energy += volume * targets_e.energy_density(F, s.params);
+                const TetPositions b = volume * element.rest.gradient.transpose() *
+                                       targets_e.weighted_sum(s.params).transpose();
                 for (int i = 0; i < 4; ++i) {
                     const int row = s.free_index[element.vertices[i]];
                     if (row >= 0) rhs.row(row) += b.row(i);
@@ -238,7 +247,7 @@ StepReport Solver::step(const StepInput& input) {
             for (std::size_t e = 0; e < elements.size(); ++e) {
                 const auto& element = elements[e];
                 const auto F = element.rest.deformation_gradient(element.gather(q));
-                global_energy += 0.5 * s.weights(e) * (F.transpose() - projections[e]).squaredNorm();
+                global_energy += element.rest.volume * projections[e].energy_density(F, s.params);
             }
             if (!std::isfinite(global_energy) || !std::isfinite(residual) || !std::isfinite(change)) {
                 throw std::runtime_error("Non-finite global diagnostics");
