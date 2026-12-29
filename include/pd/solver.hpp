@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace pd {
 
@@ -14,12 +15,20 @@ struct State {
     std::uint64_t step = 0;
 };
 
+struct SurfaceDrag {
+    int face;                  // Boundary triangle ID, fixed throughout the grab.
+    Eigen::Vector3d weights;   // Barycentric coordinates in the stored winding.
+    Eigen::Vector3d target;
+    double stiffness = 65.0;
+};
+
 struct StepInput {
     Eigen::Vector3d gravity = Eigen::Vector3d::Zero();
     Positions forces;           // N rows in vertex order. Empty means zero.
     Positions fixed_positions;  // Rows follow fixed_vertices(). Empty holds the last positions.
     int iterations = 5;
     double tolerance = 0.0;     // Positive enables early exit on normalized free-vertex change.
+    std::optional<SurfaceDrag> drag;
 };
 
 struct Iteration {

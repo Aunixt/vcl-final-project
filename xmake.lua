@@ -48,10 +48,29 @@ target("pd_material_tests")
     add_tests("materials")
 target_end()
 
+target("pd_interaction_tests")
+    set_kind("binary")
+    add_deps("pd_scenarios")
+    add_includedirs("src/viewer")
+    add_files("tests/interaction.cpp")
+    add_tests("interaction")
+target_end()
+
 if has_config("viewer") then
     add_requires("glfw 3.4", {system = false})
     add_requires("glad v0.1.36", {system = false, configs = {gl_version = "3.3"}})
     add_requires("imgui v1.89.9", {system = false, configs = {glfw = true, opengl3 = true}})
+
+    target("pd_viewer")
+        set_kind("binary")
+        add_deps("pd_scenarios")
+        add_files("src/viewer/*.cpp")
+        add_packages("imgui", "glfw", "glad")
+        -- Allow the desktop demo to run without the MSYS2 runtime on PATH.
+        if is_plat("mingw") then
+            add_ldflags("-static", {force = true})
+        end
+    target_end()
 
     -- Keep the display-dependent check separate from the headless numerical tests.
     target("pd_gl_check")

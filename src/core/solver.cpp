@@ -166,6 +166,15 @@ StepReport Solver::step(const StepInput& input) {
     }
     if (input.forces.rows()) validate_rows(input.forces, old.rows(), "forces");
     if (input.fixed_positions.rows()) validate_rows(input.fixed_positions, nc, "fixed positions");
+    if (input.drag) {
+        const auto& d = *input.drag;
+        if (d.face < 0 || std::size_t(d.face) >= mesh_->boundary().size() ||
+            !d.weights.allFinite() || d.weights.minCoeff() < 0.0 ||
+            std::abs(d.weights.sum() - 1.0) > 1e-10 || !d.target.allFinite() ||
+            !std::isfinite(d.stiffness) || d.stiffness <= 0) {
+            throw std::invalid_argument("Invalid surface drag");
+        }
+    }
     if (state_.step == std::numeric_limits<std::uint64_t>::max()) {
         throw std::overflow_error("Step counter exhausted");
     }
@@ -194,11 +203,39 @@ StepReport Solver::step(const StepInput& input) {
         }
         if (nc > 0) base.noalias() -= s.Hfc * targets;
 
+        // A point spring adds k a a^T to Hff. Use the Sherman-Morrison update
+        // with the existing factor, after subtracting the known part of the grab.
+        Eigen::VectorXd a, response;
+        Eigen::RowVector3d goal;
+        double strength = 0;
+        if (input.drag) {
+            const auto& d = *input.drag;
+            const auto& face = mesh_->boundary()[d.face].vertices;
+            a = Eigen::VectorXd::Zero(nf);
+            goal = d.target.transpose();
+            strength = d.stiffness;
+            for (int i = 0; i < 3; ++i) {
+                const int row = s.free_index[face[i]];
+                if (row >= 0) a(row) = d.weights[i];
+                else goal -= d.weights[i] * q.row(face[i]);
+            }
+            response = s.factor.solve(a);
+            response /= 1.0 / strength + a.dot(response);
+            if (!response.allFinite()) throw std::runtime_error("Invalid drag response");
+        }
+        const auto drag_energy = [&]() {
+            if (!input.drag) return 0.0;
+            const auto& d = *input.drag;
+            const auto& face = mesh_->boundary()[d.face].vertices;
+            Eigen::RowVector3d delta = -d.target.transpose();
+            for (int i = 0; i < 3; ++i) delta += d.weights[i] * q.row(face[i]);
+            return 0.5 * strength * delta.squaredNorm();
+        };
         std::vector<MaterialTargets> projections(elements.size());
         for (int k = 0; k < input.iterations; ++k) {
             const auto local_start = Clock::now();
             rhs = base;
-            double local_energy = inertia(q, y, s.diagonal);
+            double local_energy = inertia(q, y, s.diagonal) + drag_energy();
             for (std::size_t e = 0; e < elements.size(); ++e) {
                 const auto& element = elements[e];
                 const auto F = element.rest.deformation_gradient(element.gather(q));
@@ -229,11 +266,20 @@ StepReport Solver::step(const StepInput& input) {
 
             const auto global_start = Clock::now();
             solution = s.factor.solve(rhs);
+            if (input.drag) {
+                const Eigen::RowVector3d gap = goal - a.transpose() * solution;
+                solution.noalias() += response * gap;
+            }
             report.global_ms += elapsed_ms(global_start);
             if (s.factor.info() != Eigen::Success || !solution.allFinite()) {
                 throw std::runtime_error("Global solve failed");
             }
-            const double residual = (s.Hff * solution - rhs).norm() / std::max(1.0, rhs.norm());
+            Positions imbalance = s.Hff * solution - rhs;
+            if (input.drag) {
+                imbalance.noalias() += strength * a * (a.transpose() * solution - goal);
+                rhs.noalias() += strength * a * goal;
+            }
+            const double residual = imbalance.norm() / std::max(1.0, rhs.norm());
             double squared_change = 0;
             for (Eigen::Index i = 0; i < nf; ++i) {
                 auto row = q.row(s.free[i]);
@@ -243,7 +289,7 @@ StepReport Solver::step(const StepInput& input) {
             const double change = std::sqrt(squared_change / nf) / mesh_->diameter();
 
             // Keep the previous local targets unchanged when measuring the global step.
-            double global_energy = inertia(q, y, s.diagonal);
+            double global_energy = inertia(q, y, s.diagonal) + drag_energy();
             for (std::size_t e = 0; e < elements.size(); ++e) {
                 const auto& element = elements[e];
                 const auto F = element.rest.deformation_gradient(element.gather(q));
