@@ -4,7 +4,7 @@
 
 假设把一个软方块的底面固定，顶面向右拉动。相邻四面体共用顶点。如果让每个四面体各自恢复形状，两个相邻单元很可能把同一个顶点放到不同的位置。Projective Dynamics（PD）允许它们分别保存希望达到的形变，再把所有局部目标与惯性一起放进一次稀疏线性求解。这样每个顶点最终只有一个位置。
 
-本文以 [Bouaziz 等，2014，简称 PD14](https://users.cs.utah.edu/~ladislav/bouaziz14projective/bouaziz14projective.pdf) 为主线。第 1–4 节解释论文方法及其在四面体上的展开。第 5–7 节记录本项目拟采用的边界处理、流程与验证方法。示例数值来自独立计算。
+本文以 [Bouaziz 等，2014，简称 PD14](https://users.cs.utah.edu/~ladislav/bouaziz14projective/bouaziz14projective.pdf) 为主线。第 1–4 节解释论文方法及其在四面体上的展开。第 5–7 节记录边界处理、流程与验证方法。已实现的部分见[形变求解验证](phase3.md)和[材料对照实验](phase4.md)。接触和桌面交互仍在规划中。
 
 ## 1. 一个物理时间步要求什么
 
