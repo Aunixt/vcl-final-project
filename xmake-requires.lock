@@ -1,0 +1,71 @@
+{
+    __meta__ = {
+        version = "1.0"
+    },
+    ["mingw|x86_64"] = {
+        ["cmake#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "67b095a38954cdf8f1847d2c01ea9fad56bbbb88",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "4.3.4"
+        },
+        ["eigen 5.0.1#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "67b095a38954cdf8f1847d2c01ea9fad56bbbb88",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "5.0.1"
+        },
+        ["glad v0.1.36#7a8ef360"] = {
+            repo = {
+                branch = "master",
+                commit = "67b095a38954cdf8f1847d2c01ea9fad56bbbb88",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "v0.1.36"
+        },
+        ["glfw 3.4#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "67b095a38954cdf8f1847d2c01ea9fad56bbbb88",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "3.4"
+        },
+        ["imgui v1.89.9#7b57b7fb"] = {
+            repo = {
+                branch = "master",
+                commit = "67b095a38954cdf8f1847d2c01ea9fad56bbbb88",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "v1.89.9"
+        },
+        ["ninja#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "67b095a38954cdf8f1847d2c01ea9fad56bbbb88",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "v1.13.2"
+        },
+        ["opengl#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "67b095a38954cdf8f1847d2c01ea9fad56bbbb88",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "latest"
+        },
+        ["python 3.x#f56260b5"] = {
+            repo = {
+                branch = "master",
+                commit = "67b095a38954cdf8f1847d2c01ea9fad56bbbb88",
+                url = "https://gitee.com/tboox/xmake-repo.git"
+            },
+            version = "3.14.3"
+        }
+    }
+}

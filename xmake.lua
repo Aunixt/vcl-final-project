@@ -1,0 +1,43 @@
+set_project("d5-projective-dynamics")
+set_languages("cxx20")
+add_rules("mode.debug", "mode.release")
+
+option("viewer")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Build the desktop graphics targets (GLFW and OpenGL 3.3)")
+option_end()
+
+-- A numerical-only configure would otherwise drop the GUI dependencies from the lock.
+if has_config("viewer") then
+    set_policy("package.requires_lock", true)
+end
+
+add_requires("eigen 5.0.1", {system = false})
+
+target("pd_core")
+    set_kind("static")
+    add_includedirs("include", {public = true})
+    add_packages("eigen", {public = true})
+    add_files("src/core/*.cpp")
+target_end()
+
+target("pd_tests")
+    set_kind("binary")
+    add_deps("pd_core")
+    add_files("tests/numerics.cpp")
+    add_tests("numerics")
+target_end()
+
+if has_config("viewer") then
+    add_requires("glfw 3.4", {system = false})
+    add_requires("glad v0.1.36", {system = false, configs = {gl_version = "3.3"}})
+    add_requires("imgui v1.89.9", {system = false, configs = {glfw = true, opengl3 = true}})
+
+    -- Keep the display-dependent check separate from the headless numerical tests.
+    target("pd_gl_check")
+        set_kind("binary")
+        add_files("tests/graphics.cpp")
+        add_packages("imgui", "glfw", "glad")
+    target_end()
+end
