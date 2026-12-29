@@ -4,6 +4,7 @@
 
 #include <imgui.h>
 #include <array>
+#include <filesystem>
 
 namespace viewer {
 
@@ -23,18 +24,23 @@ struct Layout {
     Rect tools, panel, transport, graph;
     std::array<Rect,2> scenes;
     Layout(float width, float height);
+    [[nodiscard]] Rect model_button(int i) const;
     [[nodiscard]] Rect tab(int i) const;
     [[nodiscard]] Rect coloring() const;
 };
 
 class Desktop {
 public:
+    explicit Desktop(std::filesystem::path assets);
     pd::Comparison pair;
     Camera camera;
     int active = 1, metric = 0, iterations = 5;
     bool playing = true, loop = true, linked = true, heatmap = false;
     Edges edges = Edges::surface;
-    std::string error;
+    std::string error, import_error;
+    void import_file(const std::filesystem::path& path);
+    [[nodiscard]] int model() const {return model_;}
+    [[nodiscard]] const std::filesystem::path& assets() const {return assets_;}
 
     void frame(Renderer& renderer, const Fonts& fonts, const Input& input, double dt);
     void reset(pd::Scene scene);
@@ -52,7 +58,15 @@ private:
 
     void interact(const Layout& layout);
     void header(float width);
-    bool loading_panel_=false, markers_=true;
+    enum class Panel { material, loading, model };
+    Panel active_panel_=Panel::material;
+    bool markers_=true, anchors_=false, smooth_=true;
+    int model_=0, resolution_=7, applied_resolution_=7;
+    std::filesystem::path assets_, source_;
+    void model_bar(const Layout& layout);
+    void model_details(Rect rect);
+    void switch_to(int index, const std::filesystem::path& source);
+    void home();
     pd::Loading loads_{};
     [[nodiscard]] View view(Rect r) const;
     [[nodiscard]] std::optional<Hit> pick(const View& camera_view, int i) const;

@@ -1,4 +1,6 @@
 #include "desktop.hpp"
+#include "files.hpp"
+#include "pd/models.hpp"
 
 #include <cstdlib>
 #include <cstdio>
@@ -23,6 +25,7 @@ constexpr U sample[] = {IM_COL32(77,224,213,255), IM_COL32(255,177,89,255)};
 constexpr U warning = IM_COL32(255,119,128,255);
 constexpr const char* names[] = {"形状恢复","体积保持","应变限制","两项叠加","自定义"};
 constexpr const char* metrics[] = {"体积比","高度比","中部宽度","恢复力","接触力"};
+constexpr const char* models[] = {"方块","波纹柱","拱桥","齿轮","工字梁","外部模型"};
 constexpr const char* scenes[] = {"压缩","拉伸","剪切","扭转","落地","压头","拖动"};
 constexpr double speeds[] = {0.25,0.5,1.0};
 
@@ -96,7 +99,7 @@ void Fonts::load() {
     static ImVector<ImWchar> ranges;
     ImFontGlyphRangesBuilder builder;
     builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-    builder.AddText("°·×–。一上下与两个中为主义代伸位住体作例保停元入全关具切刚初制前剪力加动升半单压参双变叠可右同后向品四回固圆地复大头夹始定实室容宽小局左差已平并应底度开弹当形径循心性恢扭拉拖持按接控提摩撤播操擦放数料施旋无时暂曲最材松标样格框步每比水求沿法深滑滚点物状独环球用由着矩离积移空立系线绕缩置翻联腾自色落行表视角解触认记请越转轮轴载运迭退速部释重键长闭限面顶项验高默鼠，");
+    builder.AddText("°·×–。一三上下与两个中为主义代件伸似位住体作使例保修停元光入全关具内击切则刚初制前剪力加动升半单压原参双变叠可右合同后向品四回固圆地块型复外大失头夹始字定实室容宽导将小局工左差已平并应底度开弹当形径循心性恢成或扭护拉拖拱持按换接控提摩撤播操擦支放数文料新方施旋无时显暂曲最材松柱标样格框桥梁模正步每比水求沿法波深滑滚点照物状独环球生用由留的着矩示离积移空立系素纹线绕缩网置翻联腾自色落行表规视角解触认记请败越转轮轴载运近迭退速部释重钮键长闭限面顶项验高默鼠齿，");
     builder.BuildRanges(&ranges);
     ImFontConfig config;
     config.OversampleH = 1;
@@ -186,8 +189,112 @@ void Desktop::slider(int id,Rect r,const char* name,double& v,double lo,double h
     dot(r.x+pos,y,2,ink);
 }
 
-void Desktop::header(float width) {
+Desktop::Desktop(std::filesystem::path assets) : assets_(std::move(assets)) {}
+
+Rect Layout::model_button(int i) const {
+    const float pitch=std::min(83.f,(panel.x+panel.w+18-805)/6);
+    return {242+i*pitch,15,pitch-5,34};
+}
+
+void Desktop::home() {
+    camera={};
+    if (model_==2) {camera.yaw=0.35; camera.pitch=0.27;}
+    if (model_==3) {camera.yaw=0.45; camera.pitch=0.61;}
+}
+
+void Desktop::switch_to(int index,const std::filesystem::path& source) {
+    try {
+        pair.replace_mesh(index==0 ? pd::CompressionRig{} : pd::load_model(source,resolution_));
+        model_=index;
+        source_=source;
+        applied_resolution_=resolution_;
+        active_panel_=Panel::model;
+        accumulator_=smoothed_ms_=0;
+        slider_=-1;
+        turning_=false;
+        error.clear();
+        import_error.clear();
+        home();
+    } catch (const std::exception& e) {
+        import_error=e.what();
+    }
+}
+
+void Desktop::import_file(const std::filesystem::path& path) {
+    if (!path.empty()) switch_to(5,path);
+}
+
+void Desktop::model_bar(const Layout& layout) {
+    const float width=layout.panel.x+layout.panel.w+18;
     fill({0,0,width,64},IM_COL32(15,22,34,255));
+    const char* files[]={"","bellows.mesh","arch.mesh","gear.mesh","beam.obj"};
+    for (int i=0;i<5;++i) {
+        if (button(layout.model_button(i),models[i],model_==i)) {
+            switch_to(i,i==0 ? std::filesystem::path{} : assets_/files[i]);
+        }
+    }
+    if (button(layout.model_button(5),"导入",model_==5)) {
+        try { import_file(choose_model_file()); }
+        catch (const std::exception& e) { import_error=e.what(); }
+    }
+    if (width>1420) text(751,32,"支持文件拖入",soft,14);
+}
+
+void Desktop::model_details(Rect r) {
+    const float x=r.x+18,w=r.w-36,y=r.y,foot=r.y+r.h;
+    const auto& rig=pair.rig();
+    const auto& mesh=pair.mesh();
+    const bool voxel=pd::is_obj(source_);
+    const int base=int(rig.fixed(pd::CompressionRig::total_steps).size());
+    const int crown=int(rig.fixed(0).size())-base;
+    text(x,y+75,models[model_],ink,19,font.bold);
+    text(x+w,y+75,voxel ? "体素近似" : "四面体网格",accent,14,nullptr,1);
+    draw->PushClipRect({x,y+91},{x+w,y+120},true);
+    text(x,y+104,model_==0 ? "内置规则网格" : filename_utf8(source_),subtle,15);
+    draw->PopClipRect();
+    line(x,y+128,x+w,y+128,border);
+    const float pitch=std::min(41.f,(r.h-542)/5);
+    const auto row=[&](int i,const char* title,const std::string& number) {
+        const float cy=y+146+i*pitch;
+        text(x,cy,title,subtle,15);
+        text(x+w,cy,number,ink,16,font.digits,1);
+    };
+    row(0,"顶点 / 四面体",fmt("%d  /  %d",int(mesh.vertices().rows()),int(mesh.elements().size())));
+    row(1,"表面三角形",std::to_string(mesh.boundary().size()));
+    const auto& e=rig.extents();
+    row(2,"宽 / 高 / 深",fmt("%.2f  /  1  /  %.2f",e.x(),e.z()));
+    row(3,"初始体积",fmt("%.4f",mesh.volume()));
+    row(4,"上 / 下夹持点",fmt("%d  /  %d",crown,base));
+    line(x,y+154+4.6f*pitch,x+w,y+154+4.6f*pitch,border);
+    const float top=y+158+4.8f*pitch;
+    if (option({x,top,w,33},"显示当前固定点",anchors_)) anchors_=!anchors_;
+    if (option({x,top+36,w,33},"平滑表面光照",smooth_)) smooth_=!smooth_;
+    if (option({x,top+72,w,33},"翻转保护 · 切换后重置",pair.loading().guard_orientation)) {
+        auto applied=pair.loading();
+        applied.guard_orientation=!applied.guard_orientation;
+        pair.set_loading(applied);
+        loads_.guard_orientation=applied.guard_orientation;
+        accumulator_=smoothed_ms_=0;
+        error.clear();
+    }
+    if (voxel) {
+        text(x,foot-265,"最长轴体素数",subtle,15);
+        for (int i=0;i<3;++i) {
+            const int count=5+2*i;
+            if (button({x+w-125+i*43,foot-281,39,31},std::to_string(count).c_str(),
+                       resolution_==count)) resolution_=count;
+        }
+        if (button({x,foot-227,w,37},"重新生成体网格",resolution_!=applied_resolution_)) {
+            switch_to(model_,source_);
+        }
+    } else {
+        text(x,foot-259,"拖入文件或点击顶部的导入按钮",ink,14);
+        text(x,foot-228,".mesh   .msh   .node / .ele",subtle,16,font.digits);
+        text(x,foot-196,"闭合 OBJ 表面将使用体素近似",subtle,14);
+    }
+}
+
+void Desktop::header(float width) {
     line(0,63,width,63,border);
     ImVec2 logo[]={{36,13},{53,22},{53,42},{36,51},{19,42},{19,22}};
     draw->AddPolyline(logo,6,accent,ImDrawFlags_Closed,2);
@@ -198,8 +305,8 @@ void Desktop::header(float width) {
     line(36,13,36,32,accent,1.4f);
     text(68,31,"弹性体实验室",ink,23,font.bold);
     line(226,21,226,44,track);
-    text(243,32,"PROJECTIVE  DYNAMICS",subtle,16,font.digits);
-    text(width-563,32,"125 顶点   /   384 四面体",subtle,15);
+    text(width-558,32,fmt("%d 顶点  /  %d 四面体",int(pair.mesh().vertices().rows()),
+                           int(pair.mesh().elements().size())),subtle,14);
     text(width-350,32,fmt("双样品  %.2f ms", smoothed_ms_),ink,15);
     text(width-204,32,fmt("%.0f FPS",fps_),subtle,16,font.digits);
     dot(width-87,32,4,playing ? accent : sample[1]);
@@ -224,10 +331,10 @@ void Desktop::tools(const Layout& layout) {
         if (button(layout.tab(i),scenes[i],pair.scene()==mode)) {
             reset(mode);
             loads_=pair.loading();
-            if (pair.collision_scene()) { metric=4; loading_panel_=true; }
+            if (pair.collision_scene()) { metric=4; active_panel_=Panel::loading; }
             else if (mode==pd::Scene::stretch || mode==pd::Scene::shear || mode==pd::Scene::twist) metric=3;
             else metric=0;
-            if (mode==pd::Scene::free_drag) loading_panel_=false;
+            if (mode==pd::Scene::free_drag) active_panel_=Panel::material;
         }
     }
     const auto heat=layout.coloring();
@@ -236,7 +343,7 @@ void Desktop::tools(const Layout& layout) {
     for (int i=0;i<3;++i) {
         if (button({end-270+61*i,y,57,34},titles[i],int(edges)==i)) edges = Edges(i);
     }
-    if (button({end-82,y,82,34},"复位视角")) camera = {};
+    if (button({end-82,y,82,34},"复位视角")) home();
     if (heatmap) {
         const float l=heat.x+heat.w+5, span=end-281-l;
         for (int i=0;i<96;++i) {
@@ -363,9 +470,13 @@ void Desktop::material(Rect r) {
 void Desktop::inspector(Rect r) {
     card(r);
     const float x=r.x+18, w=r.w-36, y=r.y, foot=r.y+r.h;
-    if (button({x,y+10,(w-8)/2,31},"材料参数",!loading_panel_)) loading_panel_=false;
-    if (button({x+(w+8)/2,y+10,(w-8)/2,31},"加载参数",loading_panel_)) loading_panel_=true;
-    if (loading_panel_) loading(r);
+    const char* titles[]={"材料","加载","模型"};
+    for (int i=0;i<3;++i) {
+        const float pitch=(w+6)/3;
+        if (button({x+pitch*i,y+10,pitch-6,31},titles[i],active_panel_==Panel(i))) active_panel_=Panel(i);
+    }
+    if (active_panel_==Panel::loading) loading(r);
+    else if (active_panel_==Panel::model) model_details(r);
     else material(r);
     line(x,foot-157,x+w,foot-157,border);
     text(x,foot-131,"每步迭代",subtle,15);
@@ -498,19 +609,24 @@ void Desktop::graph(Rect r) {
 }
 
 View Desktop::view(Rect r) const {
+    const auto& ext=pair.rig().extents();
+    const double diagonal=std::hypot(ext.x(),ext.z());
+    const double width=std::max(2.1,diagonal+0.60);
+    const double extra=std::max(0.,diagonal-std::sqrt(2.))*std::sin(camera.pitch);
+    const auto frame=[&](double y,double extent,double x=0.) {
+        return View(camera,r,y,extent+extra,x,width);
+    };
     switch (pair.scene()) {
-        case pd::Scene::indentation: return View(camera,r,0.83,2.45);
+        case pd::Scene::indentation: return frame(0.83,2.45);
         case pd::Scene::drop: {
-            // Follow large horizontal drift with a shared offset, so sliding
-            // remains directly comparable in the two viewports.
             const double x=0.5*(pair.solver(0).state().positions.col(0).mean()+
                                 pair.solver(1).state().positions.col(0).mean());
-            return View(camera,r,0.72,2.38+std::max(0.,pair.loading().drop_height-0.36),
-                        x-std::clamp(x,-0.25,0.25));
+            return frame(0.72,2.38+std::max(0.,pair.loading().drop_height-0.36),
+                         x-std::clamp(x,-0.25,0.25));
         }
-        case pd::Scene::stretch: return View(camera,r,0.57,2.12);
-        case pd::Scene::shear: return View(camera,r,0.5,2.04,0.15);
-        default: return View(camera,r);
+        case pd::Scene::stretch: return frame(0.57,2.12);
+        case pd::Scene::shear: return frame(0.5,2.04,0.15);
+        default: return frame(0.46,1.87);
     }
 }
 
@@ -529,8 +645,17 @@ void Desktop::draw_sample(Renderer& renderer,const View& view,int i) {
     const auto& read=pair.latest().samples[i];
     const auto hit=!turning_ && !pair.grab() ?
         pick(view,i) : std::optional<Hit>{};
-    renderer.scene(pair,i,view,edges,heatmap,hit ? hit->face : -1);
+    renderer.scene(pair,i,view,edges,heatmap,hit ? hit->face : -1,smooth_);
     draw->PushClipRect({r.x,r.y},{r.x+r.w,r.y+r.h},true);
+    if (anchors_) {
+        const auto& solver=pair.solver(i);
+        for (int id:solver.fixed_vertices()) {
+            const auto point=xy(view.project(solver.state().positions.row(id).transpose()));
+            const U c=pair.rig().top(id) ? IM_COL32(255,222,101,255) : IM_COL32(132,175,255,255);
+            dot(point.x,point.y,4,IM_COL32(18,24,42,225));
+            dot(point.x,point.y,2.7f,c);
+        }
+    }
     fill({x,y,27,27},sample[i],6);
     label({x,y,27,27},i==0 ? "A" : "B",on_accent,17,font.digits);
     text(x+38,y+13,names[preset(pair.solver(i).parameters())],ink,18,font.bold);
@@ -542,6 +667,8 @@ void Desktop::draw_sample(Renderer& renderer,const View& view,int i) {
         hand_=true;
         const ImVec2 m=xy(input_->mouse);
         draw->AddCircle(m,6,ink,16,1.5f);
+    } else if (read.corrections) {
+        text(right,y+13,fmt("修正 %d   J %.2f",read.corrections,read.min_j),sample[1],14,nullptr,1);
     } else {
         text(right,y+13,fmt("最小 J   %.3f",read.min_j),subtle,15,nullptr,1);
     }
@@ -601,7 +728,7 @@ void Desktop::draw_sample(Renderer& renderer,const View& view,int i) {
 
 void Desktop::interact(const Layout& layout) {
     const auto& in=*input_;
-    if (in.home) camera={};
+    if (in.home) home();
     if (in.wire) edges=Edges((int(edges)+1)%3);
     if (in.heat) heatmap=!heatmap;
     if (in.reset) reset(pair.scene());
@@ -612,6 +739,7 @@ void Desktop::interact(const Layout& layout) {
     for (int i=0;i<2;++i) {
         Rect r=layout.scenes[i];
         if (!r.contains(in.mouse) || in.mouse.y() >= r.y+r.h-45) continue;
+        if (!import_error.empty() && in.mouse.y()>=r.y+52 && in.mouse.y()<r.y+90) continue;
         if (in.orbit && !pair.grab()) turning_=true;
         if (!pair.grab()) camera.scroll(in.wheel);
         if (in.click && !turning_ && in.mouse.y()>r.y+43) {
@@ -641,6 +769,7 @@ void Desktop::frame(Renderer& renderer,const Fonts& fonts,const Input& input,dou
     const Layout layout(display.x,display.y);
     fps_=ImGui::GetIO().Framerate;
     try {
+        model_bar(layout);
         interact(layout);
         tools(layout);
         inspector(layout.panel);
@@ -665,10 +794,15 @@ void Desktop::frame(Renderer& renderer,const Fonts& fonts,const Input& input,dou
     progress(layout.transport);
     for (int i=0;i<2;++i) draw_sample(renderer,view(layout.scenes[i]),i);
     graph(layout.graph);
-    if (!error.empty()) {
+    if (!error.empty() || !import_error.empty()) {
         const auto& a=layout.scenes[0];
+        const bool file=error.empty();
+        const auto msg=file ? "导入失败，已保留原模型   "+import_error : "求解已暂停，请重置   "+error;
         fill({a.x+6,a.y+52,layout.tools.w-12,38},IM_COL32(87,28,42,250),5);
-        text(a.x+18,a.y+71,"求解已暂停，请重置   "+error,ink,15);
+        draw->PushClipRect({a.x+14,a.y+52},{a.x+layout.tools.w-88,a.y+90},true);
+        text(a.x+18,a.y+71,msg,ink,15);
+        draw->PopClipRect();
+        if (file && button({a.x+layout.tools.w-76,a.y+56,64,30},"关闭")) import_error.clear();
     }
     if (turning_ || pair.grab()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
     else if (hand_) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);

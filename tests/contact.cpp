@@ -86,6 +86,43 @@ void analytical() {
     std::cout << "PASS  Oblique impact, rebound, friction, separation, sphere, drag and rollback\n";
 }
 
+void orientation() {
+    const auto mesh=fixture();
+    pd::Parameters p{.time_step=0.1,.density=24,.stiffness=0};
+    pd::Solver body(mesh,p,{0,1,3});
+    pd::Positions v=pd::Positions::Zero(4,3);
+    v(2,1)=-10.2;
+    const auto& X=mesh->vertices();
+    body.reset({X,v});
+    pd::StepInput input;
+    input.guard_orientation=true;
+    const auto clamped=body.step(input);
+    require(clamped.corrections==1 && std::abs(clamped.raw_min_j+0.02)<1e-12 &&
+            std::abs(clamped.min_j-0.10)<1e-12 && !clamped.nonpositive,"single-cell orientation correction");
+    for (int id:{0,1,3}) require(body.state().positions.row(id)==X.row(id),"correction moved clamp");
+
+    body.prepare(p,{});
+    v.col(1).setConstant(-0.5);
+    v(2,1)=-9.8;
+    body.reset({X,v});
+    input.collider.emplace();
+    const auto contact=body.step(input);
+    require(contact.corrections && contact.min_j>=0.10-1e-8 && contact.contact.points.size()==3 &&
+            contact.contact.penetration<1e-10,"correction broke contact");
+    for (int id:{0,1,3}) require(std::abs(body.state().positions(id,1))<1e-10,"active contact lifted");
+
+    body.prepare(p,{0,1,2,3});
+    body.reset({X,v});
+    input.collider.reset();
+    input.fixed_positions=X;
+    input.fixed_positions(2,1)=-0.1;
+    expect_error<std::runtime_error>([&]{(void)body.step(input);},"impossible orientation was accepted");
+    require(body.state().step==0 && body.state().positions==X,"failed correction committed state");
+    input.guard_orientation=false;
+    require(body.step(input).nonpositive==1,"unguarded diagnostic suppressed inversion");
+    std::cout<<"PASS  Orientation projection, active contact, fixed nodes and rollback\n";
+}
+
 void resting() {
     auto mesh=fixture();
     pd::Solver object(mesh,{.density=24,.stiffness=0});
@@ -236,6 +273,7 @@ int main(int argc,char** argv) {
         } else if (argc!=1) throw std::invalid_argument("Usage: pd_contact_tests [--csv file]");
         analytical();
         resting();
+        orientation();
         settings();
         auto* file=data.is_open() ? &data : nullptr;
         trial(Scene::stretch,"stretch",file);

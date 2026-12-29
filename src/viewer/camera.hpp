@@ -46,18 +46,19 @@ struct View {
     V3 right, up, eye;
     Eigen::Matrix4f matrix;
 
-    View(const Camera& camera, Rect area, double height=0.46, double extent=1.87, double offset=0)
+    View(const Camera& camera, Rect area, double height=0.46, double extent=1.87, double offset=0,
+         double diameter=2.1)
         : rect(area), center(offset,height,0) {
         const double c = std::cos(camera.yaw), s = std::sin(camera.yaw);
         const double t = std::cos(camera.pitch);
         eye = V3(s*t, std::sin(camera.pitch), c*t);
         right = V3(c, 0, -s);
         up = eye.cross(right);
-        scale = camera.zoom * std::min(area.w/2.1, (area.h-66)/extent);
+        scale = camera.zoom * std::min(area.w/diameter, (area.h-66)/extent);
         matrix.setIdentity();
         matrix.block<1,3>(0,0) = (2*scale/area.w * right).cast<float>().transpose();
         matrix.block<1,3>(1,0) = (2*scale/area.h * up).cast<float>().transpose();
-        matrix.block<1,3>(2,0) = (-0.1 * eye).cast<float>().transpose();
+        matrix.block<1,3>(2,0) = (-0.1 * std::min(1.0,2.1/diameter) * eye).cast<float>().transpose();
         matrix.block<3,1>(0,3) = -matrix.topLeftCorner<3,3>() * center.cast<float>();
     }
 

@@ -97,6 +97,17 @@ void ContactStep::solve(Positions& x, const std::function<Eigen::VectorXd(int)>&
     throw std::runtime_error("Contact iterations did not converge");
 }
 
+void ContactStep::constrain_delta(int i,const Eigen::Vector3d& point,Eigen::Vector3d& delta) const {
+    const Eigen::Vector3d n=normals_.row(i);
+    const double dn=n.dot(delta);
+    // Preserve the active contact plane; do not step through inactive ones.
+    if (lambda_(i)>0) delta-=dn*n;
+    else {
+        const double slack=std::max(0.0,n.dot(point)-offsets_(i));
+        if (dn < -slack) delta-= (slack+dn)*n;
+    }
+}
+
 void ContactStep::subtract_reaction(Positions& imbalance) const {
     for (int i=0; i<imbalance.rows(); ++i) imbalance.row(i) -= lambda_(i)*normals_.row(i);
 }

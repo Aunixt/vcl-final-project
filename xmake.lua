@@ -55,6 +55,33 @@ target("pd_contact_tests")
     add_tests("contact")
 target_end()
 
+target("pd_mesh_io_tests")
+    set_kind("binary")
+    add_deps("pd_core")
+    add_files("tests/mesh_io.cpp")
+    add_tests("mesh_io")
+target_end()
+
+target("pd_obj_tests")
+    set_kind("binary")
+    add_deps("pd_core")
+    add_files("tests/obj_volume.cpp")
+    add_tests("obj_volume")
+target_end()
+
+target("pd_impact")
+    set_kind("binary")
+    add_deps("pd_scenarios")
+    add_files("src/experiments/impact.cpp")
+target_end()
+
+target("pd_model_tests")
+    set_kind("binary")
+    add_deps("pd_scenarios")
+    add_files("tests/models.cpp")
+    add_tests("models")
+target_end()
+
 target("pd_interaction_tests")
     set_kind("binary")
     add_deps("pd_scenarios")
@@ -75,6 +102,7 @@ if has_config("viewer") then
         add_packages("imgui", "glfw", "glad")
         -- Allow the desktop demo to run without the MSYS2 runtime on PATH.
         if is_plat("mingw") then
+            add_syslinks("comdlg32", "shell32")
             add_ldflags("-static", {force = true})
         end
     target_end()

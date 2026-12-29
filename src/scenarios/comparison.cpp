@@ -5,15 +5,33 @@
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 
 namespace pd {
 
-Comparison::Comparison() {
-    const auto samples = compression_samples();
-    for (int i = 0; i < 2; ++i) {
-        solvers_[i] = std::make_unique<Solver>(rig_.mesh(), samples[i].material, rig_.fixed(1));
+Comparison::Comparison() : Comparison(CompressionRig{}) {}
+
+Comparison::Comparison(CompressionRig rig)
+    : Comparison(std::move(rig),{compression_samples()[0].material,compression_samples()[1].material},
+                 Scene::compression,Loading{}) {}
+
+Comparison::Comparison(CompressionRig rig,const std::array<Parameters,2>& materials,
+                       Scene scene,const Loading& loading)
+    : rig_(std::move(rig)), loading_(loading) {
+    const bool both=scene!=Scene::drop && scene!=Scene::indentation && scene!=Scene::free_drag;
+    const std::vector<int> fixed=scene==Scene::drop ? std::vector<int>{} :
+                                 rig_.fixed(both ? 1 : rig_.total_steps);
+    for (int i=0;i<2;++i) {
+        solvers_[i]=std::make_unique<Solver>(rig_.mesh(),materials[i],fixed);
     }
-    reset(Scene::compression);
+    reset(scene);
+}
+
+void Comparison::replace_mesh(CompressionRig rig) {
+    // Prepare both systems first. Invalid geometry or failed factorizations
+    // leave the running trial, history and drag completely untouched.
+    Comparison next(std::move(rig),{solver(0).parameters(),solver(1).parameters()},scene_,loading_);
+    *this=std::move(next);
 }
 
 bool Comparison::finished() const {
@@ -45,6 +63,7 @@ Collider Comparison::obstacle(int step) const {
         const double u = (1.0-rig_.platen_height(n))/rig_.depth;
         object.shape = Collider::Shape::sphere;
         object.radius = 0.38;
+        object.origin = rig_.tip();
         object.origin.y() = 1 + object.radius + 0.10 - (0.10+loading_.indentation)*u;
     }
     return object;
@@ -73,9 +92,10 @@ void Comparison::reset(Scene scene) {
     }
     history_.assign(1, Observation{});
     if (scene==Scene::drop) {
+        const auto span=rig_.gauges(initial.positions);
         for (auto& reading : history_.back().samples) {
-            reading.height = initial.positions.col(1).mean() + 0.5*std::cos(0.09);
-            reading.width = 0.5*(1.0+std::cos(0.09));
+            reading.height = span.top_y;
+            reading.width = span.width;
         }
     }
     elapsed_ms_ = 0;
@@ -104,7 +124,7 @@ bool Comparison::pick(int sample, int face, const Eigen::Vector3d& w, bool linke
     const auto& ids = mesh().boundary()[face].vertices;
     double free_weight = 0;
     for (int k = 0; k < 3; ++k) {
-        if (scene_==Scene::drop || mesh().vertices()(ids[k], 1) > 0) free_weight += w[k];
+        if (scene_==Scene::drop || !rig_.bottom(ids[k])) free_weight += w[k];
     }
     if (free_weight < 0.1) return false;
     // The upper clamp is released without resetting the current deformation.
@@ -122,13 +142,14 @@ void Comparison::move(const Eigen::Vector3d& offset) {
 
 StepReport Comparison::drive(Solver& solver, int iterations) {
     if (scene_ == Scene::compression && loading_.compression == rig_.depth) {
-        return rig_.advance(solver,iterations);
+        return rig_.advance(solver,iterations,0,loading_.guard_orientation);
     }
     const int n = static_cast<int>(solver.state().step)+1;
     const auto& ids = rig_.fixed(n);
     if (solver.fixed_vertices()!=ids) solver.prepare(solver.parameters(),ids);
     StepInput input;
     input.iterations = iterations;
+    input.guard_orientation = loading_.guard_orientation;
     if (n <= rig_.held_until) {
         const double u = (1.0-rig_.platen_height(n))/rig_.depth;
         const Eigen::Matrix3d R = Eigen::AngleAxisd(u*loading_.twist_degrees*std::numbers::pi/180,
@@ -136,9 +157,9 @@ StepReport Comparison::drive(Solver& solver, int iterations) {
         input.fixed_positions.resize(ids.size(),3);
         for (std::size_t i=0; i<ids.size(); ++i) {
             Eigen::Vector3d p = mesh().vertices().row(ids[i]);
-            if (p.y() == 1.0) {
-                if (scene_==Scene::compression) p.y() -= loading_.compression*u;
-                if (scene_==Scene::stretch) p.y() += loading_.stretch*u;
+            if (rig_.top(ids[i])) {
+                if (scene_==Scene::compression) p.y() -= loading_.compression*u*rig_.separation();
+                if (scene_==Scene::stretch) p.y() += loading_.stretch*u*rig_.separation();
                 if (scene_==Scene::shear) p.x() += loading_.shear*u;
                 if (scene_==Scene::twist) p = R*p;
             }
@@ -166,6 +187,7 @@ void Comparison::advance(int iterations) {
                 if (scene_!=Scene::drop && s.fixed_vertices() != bottom) s.prepare(s.parameters(), bottom);
                 StepInput input;
                 input.iterations = iterations;
+                input.guard_orientation = loading_.guard_orientation;
                 if (collision_scene()) {
                     const int n = static_cast<int>(latest().step);
                     input.collider = obstacle(n);
@@ -178,10 +200,11 @@ void Comparison::advance(int iterations) {
                 r = s.step(input);
             }
             const auto m = rig_.measure(s, r);
-            observation.samples[i] = {r.volume_ratio, m.height, m.mid_width, m.top_force, r.min_j,
+            observation.samples[i] = {r.volume_ratio, scene_==Scene::drop ? m.top_y : m.height,
+                                      m.mid_width, m.top_force, r.min_j,
                                       r.nonpositive, r.volume_fallbacks, r.contact.normal_force,
                                       static_cast<int>(r.contact.points.size()),r.contact.penetration,
-                                      r.contact.free_penetration,m.top_shear,m.top_torque};
+                                      r.contact.free_penetration,m.top_shear,m.top_torque,r.corrections,r.raw_min_j};
         }
     } catch (...) {
         // Never publish a frame comparing two different instants.

@@ -31,6 +31,7 @@ struct StepInput {
     double tolerance = 0.0;     // Positive enables early exit on normalized free-vertex change.
     std::optional<SurfaceDrag> drag;
     std::optional<Collider> collider;
+    bool guard_orientation = false;   // Optional post-solve projection for near-collapsed elements.
 };
 
 struct Iteration {
@@ -47,6 +48,8 @@ struct StepReport {
     Eigen::VectorXd volume_ratios;  // Signed det(F) per tetrahedron.
     double volume_ratio = 0.0;
     double min_j = 0.0;
+    double raw_min_j = 0.0;           // Before the optional orientation correction.
+    int corrections = 0;              // Number of local volume corrections (including repeat visits).
     int nonpositive = 0;
     std::size_t volume_iterations = 0;  // Total inner steps across all local solves.
     std::size_t volume_fallbacks = 0;

@@ -20,6 +20,8 @@ struct Reading {
     double free_penetration = 0;
     double shear = 0;
     double torque = 0;
+    int corrections = 0;
+    double raw_min_j = 1;
 };
 
 struct Observation {
@@ -39,6 +41,7 @@ struct Loading {
     double restitution = 0.15;
     double friction = 0.4;
     double indentation = 0.20;
+    bool guard_orientation = true;
     bool operator==(const Loading&) const = default;
 };
 
@@ -55,6 +58,9 @@ struct Grab {
 class Comparison {
 public:
     Comparison();
+    explicit Comparison(CompressionRig rig);
+    [[nodiscard]] const CompressionRig& rig() const { return rig_; }
+    void replace_mesh(CompressionRig rig);
     static constexpr int window = 180;
     [[nodiscard]] const Solver& solver(int i) const { return *solvers_.at(i); }
     [[nodiscard]] const TetMesh& mesh() const { return *rig_.mesh(); }
@@ -80,6 +86,8 @@ public:
     void release() { grab_.reset(); }
 
 private:
+    Comparison(CompressionRig rig, const std::array<Parameters,2>& materials,
+               Scene scene, const Loading& loading);
     CompressionRig rig_;
     std::array<std::unique_ptr<Solver>, 2> solvers_;
     std::array<Eigen::VectorXd, 2> volumes_;

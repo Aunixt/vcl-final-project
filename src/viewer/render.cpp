@@ -3,6 +3,8 @@
 #include <fstream>
 #include <set>
 #include <numbers>
+#include <map>
+#include <numeric>
 #include <stdexcept>
 #include <cstddef>
 #include <cstdint>
@@ -36,6 +38,7 @@ void main() {}
 // depth field. The hardware compares four texels for each of these nine taps.
 const std::string lighting = R"(#version 330 core
 uniform sampler2DShadow depths;
+uniform vec2 footprint;
 uniform mat4 light;
 float visibility(vec3 p, float bias) {
     vec3 t = (light*vec4(p,1)).xyz*0.5+0.5;
@@ -76,7 +79,7 @@ void main() {
         float band = 1.0-smoothstep(0.035,0.055,abs(n.y-0.06));
         shade = mix(shade, vec3(0.39,0.52,1.0)*(0.66+0.52*key),band);
     } else if (mode == 5) {
-        vec2 d = max(abs(P.xz)-0.48,vec2(0));
+        vec2 d = max(abs(P.xz)-footprint*0.96,vec2(0));
         shade *= 1.0 - 0.64*exp(-dot(d,d)*170.0);
     } else {
         shade *= 0.77 + 0.23*smoothstep(-0.05,0.24,P.y);
@@ -111,7 +114,7 @@ void main() {
                     max(0.0,1.0-0.70*dot(uv,uv)));
     base += vec3(0.102,0.15,0.185)*line*fade;
     float air = max(0.0,foot.y);
-    vec2 edge = max(abs(p-foot.xz)-0.47,vec2(0));
+    vec2 edge = max(abs(p-foot.xz)-footprint*0.94,vec2(0));
     float ambient = exp(-dot(edge,edge)*32.0-3.0*air);
     float sun = visibility(vec3(p.x,ground,p.y),0.00015);
     base *= (1.0-0.52*ambient)*(0.56+0.44*sun);
@@ -172,9 +175,9 @@ void triangle(Batch& batch, const Color& a, const Color& b, const Color& c, Colo
     batch.push_back({c,n,tint,Color::UnitZ()});
 }
 
-void plate(Batch& batch, float low, float high, float half, const Color& color, float bevel=0) {
-    const float d = half-bevel;
-    const Color a(-d,high,-d), b(-d,high,d), c(d,high,d), e(d,high,-d);
+void plate(Batch& batch, float low, float high, float hx, float hz, const Color& color, float bevel=0) {
+    const float x=hx-bevel, z=hz-bevel;
+    const Color a(-x,high,-z), b(-x,high,z), c(x,high,z), e(x,high,-z);
     const Color down(0,low-high,0);
     triangle(batch,a,b,c,color);
     triangle(batch,a,c,e,color);
@@ -182,7 +185,7 @@ void plate(Batch& batch, float low, float high, float half, const Color& color, 
     for (int k = 0; k < 4; ++k) {
         const auto& p = rim[k];
         const auto& q = rim[k+1];
-        const Color slope(bevel/d,0,bevel/d);
+        const Color slope(bevel/x,0,bevel/z);
         const Color u = p + p.cwiseProduct(slope) - Color(0,bevel,0);
         const Color v = q + q.cwiseProduct(slope) - Color(0,bevel,0);
         if (bevel>0) {
@@ -227,14 +230,48 @@ Color volume_color(double j) {
     return neutral + t * (extreme - neutral);
 }
 
-Renderer::Renderer(const pd::TetMesh& mesh)
-    : solid_(program(vertex,fragment.c_str())), floor_(program(floor_vertex,floor_fragment.c_str())),
-      shadow_(program(depth_vertex,depth_fragment)) {
+// Smooth a corner only through neighboring faces that share its edge and
+// have a shallow rest dihedral. Keep the groups fixed throughout deformation.
+void Renderer::topology(const std::shared_ptr<const pd::TetMesh>& mesh) {
     std::set<std::array<int,2>> unique;
-    for (const auto& e : mesh.elements()) {
+    for (const auto& e : mesh->elements()) {
         for (int i : e.vertices) for (int j : e.vertices) if (i < j) unique.insert({i,j});
     }
     edges_.assign(unique.begin(),unique.end());
+    const auto& faces=mesh->boundary();
+    const auto& X=mesh->vertices();
+    groups_.resize(3*faces.size());
+    std::iota(groups_.begin(),groups_.end(),0);
+    const auto root=[&](int i) {
+        while (groups_[i]!=i) {
+            groups_[i]=groups_[groups_[i]];
+            i=groups_[i];
+        }
+        return i;
+    };
+    std::map<std::pair<int,int>,int> previous;
+    std::vector<V3> normal(faces.size());
+    for (int k=0;k<int(faces.size());++k) {
+        const auto& f=faces[k].vertices;
+        const V3 a=X.row(f[0]), b=X.row(f[1]), c=X.row(f[2]);
+        normal[k]=(b-a).cross(c-a).normalized();
+        for (int j=0;j<3;++j) for (int d:{1,2}) {
+            const int corner=3*k+j;
+            const auto edge=std::pair{f[j],f[(j+d)%3]};
+            auto [it,inserted]=previous.emplace(edge,corner);
+            if (!inserted && normal[k].dot(normal[it->second/3])>0.72) {
+                groups_[root(corner)]=root(it->second);
+            }
+        }
+    }
+    for (int& group:groups_) group=root(group);
+    normals_.resize(groups_.size());
+    mesh_=mesh;
+}
+
+Renderer::Renderer()
+    : solid_(program(vertex,fragment.c_str())), floor_(program(floor_vertex,floor_fragment.c_str())),
+      shadow_(program(depth_vertex,depth_fragment)) {
     glGenVertexArrays(1,&vao_);
     glGenBuffers(1,&vbo_);
     glBindVertexArray(vao_);
@@ -316,7 +353,8 @@ void Renderer::begin(int width, int height, double rx, double ry) {
 }
 
 void Renderer::scene(const pd::Comparison& pair, int index, const View& view,
-                     Edges edges, bool heatmap, int hovered_face) {
+                     Edges edges, bool heatmap, int hovered_face, bool smooth) {
+    if (mesh_!=pair.rig().mesh()) topology(pair.rig().mesh());
     const auto& r = view.rect;
     const int x = std::lround(r.x*ratio_x_), y = std::lround(r.y*ratio_y_);
     const int w = std::lround((r.x+r.w)*ratio_x_) - x, h = std::lround((r.y+r.h)*ratio_y_) - y;
@@ -328,10 +366,12 @@ void Renderer::scene(const pd::Comparison& pair, int index, const View& view,
     // Upload the deformed surface, base and obstacle once for both passes.
     Batch batch;
     batch.reserve(3*pair.mesh().boundary().size()+100);
+    const auto& ext=pair.rig().extents();
+    const float hx=0.5f*float(ext.x()), hz=0.5f*float(ext.z());
     if (!falling) {
-        plate(batch,-0.09f,-0.053f,0.6f,Color(0.18f,0.24f,0.32f));
-        plate(batch,-0.053f,-0.045f,0.598f,tint);
-        plate(batch,-0.045f,-0.001f,0.6f,Color(0.35f,0.43f,0.55f),0.015f);
+        plate(batch,-0.09f,-0.053f,hx+0.10f,hz+0.10f,Color(0.18f,0.24f,0.32f));
+        plate(batch,-0.053f,-0.045f,hx+0.098f,hz+0.098f,tint);
+        plate(batch,-0.045f,-0.001f,hx+0.10f,hz+0.10f,Color(0.35f,0.43f,0.55f),0.015f);
     }
     const int base_end = int(batch.size());
     if (pair.scene()==pd::Scene::indentation) {
@@ -347,17 +387,29 @@ void Renderer::scene(const pd::Comparison& pair, int index, const View& view,
         triangle(batch,position(f[0]),position(f[1]),position(f[2]),color);
     }
     const int surface_end = int(batch.size());
+    if (smooth && !heatmap && edges!=Edges::all) {
+        std::fill(normals_.begin(),normals_.end(),Color::Zero());
+        for (int k=0;k<surface_end-surface_start;++k) {
+            normals_[groups_[k]]+=batch[surface_start+k].normal;
+        }
+        for (int k=0;k<surface_end-surface_start;++k) {
+            const auto& n=normals_[groups_[k]];
+            if (n.squaredNorm()>1e-8f) batch[surface_start+k].normal=n.normalized();
+        }
+    }
     glBindVertexArray(vao_);
     glBindBuffer(GL_ARRAY_BUFFER,vbo_);
     glBufferData(GL_ARRAY_BUFFER,batch.size()*sizeof(Vertex),batch.data(),GL_STREAM_DRAW);
 
     // An orthographic projection along (-0.56,1,0.38), with y as depth.
     Eigen::Matrix4f light = Eigen::Matrix4f::Identity();
-    light(0,0)=1.f/3; light(0,1)=0.56f/3;
-    light(1,1)=-0.38f/3; light(1,2)=1.f/3;
-    light(2,1)=-0.25f; light(2,2)=0;
+    const float span=std::max(3.f,1.9f+std::max(hx,hz));
+    light(0,0)=1.f/span; light(0,1)=0.56f/span;
+    light(1,1)=-0.38f/span; light(1,2)=1.f/span;
+    light(2,1)=-1.f/(span+1); light(2,2)=0;
     auto use = [&](GLuint program_id){
         glUseProgram(program_id);
+        glUniform2f(glGetUniformLocation(program_id,"footprint"),hx,hz);
         glUniformMatrix4fv(glGetUniformLocation(program_id,"light"),1,GL_FALSE,light.data());
     };
     glDisable(GL_BLEND);
@@ -442,7 +494,7 @@ std::vector<unsigned char> Renderer::pixels() const {
 }
 
 // OpenGL and a positive-height BMP both store the bottom row first.
-void Renderer::save(const std::string& path) const {
+void Renderer::save(const std::filesystem::path& path) const {
     const auto data = pixels();
     std::ofstream out;
     out.exceptions(std::ios::failbit | std::ios::badbit);

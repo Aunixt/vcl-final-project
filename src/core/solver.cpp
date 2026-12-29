@@ -2,6 +2,7 @@
 #include "contact_step.hpp"
 
 #include <Eigen/LU>
+#include <Eigen/Geometry>
 #include <Eigen/SparseCholesky>
 #include <algorithm>
 #include <chrono>
@@ -34,6 +35,7 @@ double inertia(const Positions& q, const Positions& y, const Eigen::VectorXd& di
 
 void measure_volumes(const TetMesh& mesh, const Positions& q, StepReport& report) {
     report.volume_ratios.resize(mesh.elements().size());
+    report.nonpositive=0;
     double volume = 0.0;
     int e = 0;
     for (const auto& element : mesh.elements()) {
@@ -48,6 +50,49 @@ void measure_volumes(const TetMesh& mesh, const Positions& q, StepReport& report
     report.min_j = report.volume_ratios.minCoeff();
     report.volume_ratio = volume / mesh.volume();
     if (!std::isfinite(report.volume_ratio)) throw std::runtime_error("Non-finite total volume");
+}
+
+// Optional inequality projection after the last PD iteration. Solve the
+// linearized signed-volume condition in a lumped mass metric. Neighbors share
+// nodes, so recheck the actual determinant of every element at the end of a sweep.
+void guard_orientation(const TetMesh& mesh,Positions& q,const Eigen::VectorXd& mass,
+                       const std::vector<int>& free_index,const detail::ContactStep* contact,
+                       StepReport& report) {
+    constexpr double minimum=0.10;
+    for (int pass=0;pass<80 && report.min_j<minimum-1e-8;++pass) {
+        for (const auto& e:mesh.elements()) {
+            const auto& v=e.vertices;
+            const Eigen::Vector3d a=q.row(v[1])-q.row(v[0]);
+            const Eigen::Vector3d b=q.row(v[2])-q.row(v[0]);
+            const Eigen::Vector3d c=q.row(v[3])-q.row(v[0]);
+            const double target=6*e.rest.volume*minimum;
+            const double deficit=target-a.dot(b.cross(c));
+            if (deficit<=0) continue;
+            Eigen::Vector3d grad[4];
+            grad[1]=b.cross(c);
+            grad[2]=c.cross(a);
+            grad[3]=a.cross(b);
+            grad[0]=-grad[1]-grad[2]-grad[3];
+            double weight=0;
+            for (int k=0;k<4;++k) {
+                if (free_index[v[k]]>=0) weight+=grad[k].squaredNorm()/mass(v[k]);
+            }
+            if (!(weight>0)) continue;
+            for (int k=0;k<4;++k) {
+                const int id=v[k],i=free_index[id];
+                if (i<0) continue;
+                Eigen::Vector3d delta=(deficit/weight/mass(id))*grad[k];
+                if (contact) contact->constrain_delta(i,q.row(id),delta);
+                q.row(id)+=delta.transpose();
+            }
+            ++report.corrections;
+        }
+        measure_volumes(mesh,q,report);
+    }
+    if (report.min_j<minimum-1e-8) {
+        throw std::runtime_error("Cannot maintain positive volumes under this load");
+    }
+    if (report.corrections) report.converged=false;
 }
 
 }  // namespace
@@ -319,10 +364,14 @@ StepReport Solver::step(const StepInput& input) {
         report.converged = true;  // Purely prescribed motion, no linear system.
     }
 
+    measure_volumes(*mesh_,q,report);
+    report.raw_min_j=report.min_j;
+    if (input.guard_orientation) {
+        guard_orientation(*mesh_,q,s.mass,s.free_index,contact ? &*contact : nullptr,report);
+    }
     Positions velocities = (q - old) / h;
     if (contact) contact->finish(q,old,y,s.mass,velocities,report.contact);
     if (!velocities.allFinite()) throw std::runtime_error("Non-finite velocity");
-    measure_volumes(*mesh_, q, report);
     state_ = {std::move(q), std::move(velocities), state_.step + 1};
     report.total_ms = elapsed_ms(start);
     return report;

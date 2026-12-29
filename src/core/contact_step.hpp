@@ -16,6 +16,7 @@ public:
 
     void solve(Positions& solution, const std::function<Eigen::VectorXd(int)>& column,
                ContactReport& report);
+    void constrain_delta(int i,const Eigen::Vector3d& point,Eigen::Vector3d& delta) const;
     void subtract_reaction(Positions& imbalance) const;
     void finish(const Positions& q, const Positions& old, const Positions& prediction,
                 const Eigen::VectorXd& mass, Positions& velocities, ContactReport& report) const;

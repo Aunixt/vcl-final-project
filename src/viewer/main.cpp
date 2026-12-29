@@ -1,4 +1,6 @@
 #include "desktop.hpp"
+#include "files.hpp"
+#include "pd/models.hpp"
 
 #include <GLFW/glfw3.h>
 #include <imgui_impl_glfw.h>
@@ -103,9 +105,37 @@ struct Application {
     Environment& env;
     Desktop desktop;
     Renderer renderer;
-    explicit Application(Environment& environment) : env(environment), renderer(desktop.pair.mesh()) {}
+    std::filesystem::path pending;
+    explicit Application(Environment& environment,const std::filesystem::path& executable)
+        : env(environment), desktop(pd::model_directory(executable)) {
+        glfwSetWindowUserPointer(env.window,this);
+        glfwSetDropCallback(env.window,dropped);
+    }
+
+    ~Application() {
+        glfwSetDropCallback(env.window,nullptr);
+        glfwSetWindowUserPointer(env.window,nullptr);
+    }
+
+    static void dropped(GLFWwindow* window,int count,const char** paths) {
+        auto* app=static_cast<Application*>(glfwGetWindowUserPointer(window));
+        if (count<1 || !app) return;
+        // Copy the UTF-8 path before GLFW releases the event. Do all parsing
+        // and solver construction at the frame boundary on the main thread.
+        try {
+            const std::string bytes(paths[0]);
+            app->pending=std::u8string(bytes.begin(),bytes.end());
+        } catch (const std::exception&) {
+            app->desktop.import_error="Cannot decode filename";
+        }
+    }
 
     void frame(int width,int height,double dt,const Input* scripted=nullptr) {
+        if (!pending.empty()) {
+            desktop.import_file(pending);
+            pending.clear();
+            dt=0;
+        }
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         auto& io=ImGui::GetIO();
@@ -168,7 +198,7 @@ void smoke(Application& app,const std::filesystem::path& dir) {
         click(p.x(),p.y());
         check(pair.scene()==mode && pair.latest().step==0,"Scene selection");
     };
-    const auto save=[&](const char* name){ gl.save((dir/name).string()); };
+    const auto save=[&](const char* name){ gl.save(dir/name); };
     // Exercise presentation to the native GLFW back buffer as well as readback.
     glfwPollEvents();
     app.frame(1440,900,0);
@@ -291,7 +321,7 @@ void smoke(Application& app,const std::filesystem::path& dir) {
     check(pair.solver(0).state().positions.col(0).maxCoeff()>=0.849,"Shear offset");
     save("shear.bmp");
     select(pd::Scene::twist);
-    click(r.x+r.w-70,r.y+26);
+    click(r.x+r.w/2,r.y+26);
     simulate(48);
     check(pair.solver(1).state().positions.col(0).maxCoeff()>0.7,"Twist angle");
     save("twist.bmp");
@@ -358,6 +388,115 @@ void smoke(Application& app,const std::filesystem::path& dir) {
                   << pd::CompressionRig::total_steps << " frames, "
                   << ms/pd::CompressionRig::total_steps << " ms/frame, peak B " << peak << '\n';
     }
+    click(bar.x+30,bar.y+21);
+    check(!ui.playing,"Pause after collision playback");
+    click(r.x+40,r.y+r.h-94);
+    check(ui.linked,"Restore linked comparison");
+    const auto model=[&](int k,int nodes,int cells,int edges) {
+        const V2 p=layout.model_button(k).center();
+        click(p.x(),p.y());
+        if (!ui.import_error.empty()) throw std::runtime_error(ui.import_error);
+        check(ui.model()==k && pair.latest().step==0 && pair.history().size()==1 &&
+              pair.mesh().vertices().rows()==nodes && int(pair.mesh().elements().size())==cells &&
+              (edges==0 || int(gl.edge_count())==edges),"Model switch did not replace topology");
+        check(pair.solver(1).parameters()==pd::compression_samples()[1].material,"Lost material on switch");
+    };
+    const auto replay=[&](const char* title) {
+        click(bar.x+30,bar.y+21);
+        glFinish();
+        const auto start_time=std::chrono::steady_clock::now();
+        for (int i=0;i<48;++i) frame({},1.0/30);
+        glFinish();
+        const auto ms=std::chrono::duration<double,std::milli>(
+            std::chrono::steady_clock::now()-start_time).count();
+        click(bar.x+30,bar.y+21);
+        check(pair.latest().step==48 && !ui.playing && pair.latest().samples[0].min_j>0 &&
+              pair.latest().samples[1].min_j>0,"Playback on imported mesh");
+        std::cout<<title<<"  48 frames, "<<ms/48<<" ms/frame\n";
+    };
+    select(pd::Scene::compression);
+    model(1,275,960,1426);
+    replay("Bellows compression");
+    save("bellows.bmp");
+    frame({.wire=true});
+    check(ui.edges==Edges::all,"Mesh wire toggle");
+    save("bellows-wire.bmp");
+    frame();
+    frame({.wire=true});
+    frame();
+    save("bellows-solid.bmp");
+    // The model tab uses the same controls as the production inspector.
+    const double options_y=r.y+158+4.8*std::min(41.f,(r.h-542)/5);
+    const auto smooth=gl.pixels();
+    click(r.x+32,options_y+51);
+    const auto flat=gl.pixels();
+    int changed_normals=0;
+    for (int y=232;y<512;y+=2) for (int x=115;x<440;x+=2) {
+        int off=4*((899-y)*1440+x);
+        if (std::abs(int(smooth[off+1])-int(flat[off+1]))>3) ++changed_normals;
+    }
+    check(changed_normals>300,"Smooth shading unchanged");
+    click(r.x+32,options_y+51);
+    click(r.x+32,options_y+15);
+    save("anchors.bmp");
+    click(r.x+32,options_y+15);
+    select(pd::Scene::shear);
+    model(2,225,672,1080);
+    replay("Arch shear");
+    save("arch.bmp");
+    frame({.wire=true,.heat=true});
+    save("arch-volume.bmp");
+    frame();
+    frame({.wire=true,.heat=true});
+    frame();
+    frame({.wire=true});
+    check(ui.edges==Edges::none && !ui.heatmap,"Restore solid view");
+    select(pd::Scene::twist);
+    model(3,480,1440,2336);
+    replay("Gear twist");
+    save("gear.bmp");
+    frame({.wire=true});
+    save("gear-surface.bmp");
+    frame({},0,900,590);
+    save("gear-small.bmp");
+    frame();
+    select(pd::Scene::compression);
+    model(4,280,888,0);
+    replay("OBJ compression");
+    save("beam.bmp");
+    const auto picked=layout.scenes[0].center();
+    frame({.mouse=picked,.click=true,.held=true});
+    check(pair.grab() && pair.scene()==pd::Scene::free_drag,"Pick on voxelized mesh");
+    for (int i=0;i<5;++i) frame({.mouse=picked+V2(18,-12),.held=true},1.0/30);
+    frame();
+    click(bar.x+30,bar.y+21);
+    check(!ui.playing && !pair.grab(),"Release on voxelized mesh");
+    const auto drop=[&](const std::filesystem::path& path) {
+        const auto bytes=path.u8string();
+        const std::string utf8(bytes.begin(),bytes.end());
+        const char* p=utf8.c_str();
+        Application::dropped(app.env.window,1,&p);
+        frame();
+    };
+    drop(ui.assets()/"arch.mesh");
+    check(ui.import_error.empty() && ui.model()==5 && gl.edge_count()==1080,"Drop Medit file");
+    simulate(3);
+    const auto prior=pair.rig().mesh();
+    drop(ui.assets()/"missing.mesh");
+    check(!ui.import_error.empty() && pair.rig().mesh()==prior && pair.latest().step==3 &&
+          gl.edge_count()==1080,"Invalid import changed active simulation");
+    save("import-error.bmp");
+    drop(ui.assets()/"beam.obj");
+    check(ui.import_error.empty() && pair.mesh().elements().size()==888,"Drop OBJ file");
+    click(r.x+r.w-124,r.y+r.h-265);
+    click(r.x+110,r.y+r.h-207);
+    check(pair.mesh().elements().size()!=888 && pair.latest().step==0,"OBJ resolution control");
+    click(r.x+32,options_y+88);
+    check(!pair.loading().guard_orientation && pair.latest().step==0,"Disable orientation correction");
+    click(r.x+32,options_y+88);
+    check(pair.loading().guard_orientation,"Restore orientation correction");
+    model(0,125,384,604);
+    std::cout<<"PASS  Model swaps, new wire topology, shading, imported drag, file drop and rollback\n";
     check(glGetError()==GL_NO_ERROR,"OpenGL error during readback");
     std::cout << "PASS  604 edges, comparison, wireframe, J coloring, controls, plots, drag and resize\n"
               << "PASS  Stretch, shear, twist, drop, indentation, load settings and contact curves\n"
@@ -369,12 +508,17 @@ void smoke(Application& app,const std::filesystem::path& dir) {
 
 int main(int argc,char** argv) {
     try {
-        const bool test=argc==3 && std::string_view(argv[1])=="--smoke";
-        if (argc!=1 && !test) throw std::invalid_argument("Usage: pd_viewer [--smoke output-directory]");
+        const auto args=viewer::arguments(argc,argv);
+        const bool test=args.size()==3 && args[1]=="--smoke";
+        const bool load=args.size()==3 && args[1]=="--mesh";
+        if (args.size()!=1 && !test && !load) {
+            throw std::invalid_argument("Usage: pd_viewer [--mesh model | --smoke output-directory]");
+        }
         viewer::Environment env;
         env.init(test);
-        viewer::Application app(env);
-        if (test) viewer::smoke(app,argv[2]);
+        viewer::Application app(env,args[0]);
+        if (load) app.pending=args[2];
+        if (test) viewer::smoke(app,args[2]);
         else app.run();
     } catch (const std::exception& e) {
         std::cerr << "FAIL  " << e.what() << '\n';
